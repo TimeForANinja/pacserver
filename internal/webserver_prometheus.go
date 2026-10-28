@@ -27,18 +27,6 @@ var (
 		Help:    "Response time distribution in seconds",
 		Buckets: []float64{1e-7, 5e-7, 1e-6, 5e-6, 1e-5, 5e-5, 0.0001, 0.0005, 0.001, 0.005, 0.01},
 	})
-	// Summary of request durations with client-side quantile estimation.
-	// Useful for per-process percentiles but not aggregatable across instances.
-	responseTimeSummary = prometheus.NewSummary(prometheus.SummaryOpts{
-		Name: "app_response_time_summary_seconds",
-		Help: "Response time distribution in seconds",
-		Objectives: map[float64]float64{
-			0.5:   0.05,   // 50th percentile (median) with 5% error
-			0.9:   0.01,   // 90th percentile with 1% error
-			0.99:  0.001,  // 99th percentile with 0.1% error
-			0.999: 0.0001, // 99.9th percentile with 0.01% error
-		},
-	})
 
 	// Response time metrics
 	openSocketCounter = myPrometheus.NewGaugeVecFunc(
@@ -81,6 +69,20 @@ var (
 		[]string{"file"},
 	)
 
+	// Data freshness: 1 while staging was rejected and older data is served
+	stagingRejectedGauge = prometheus.NewGaugeFunc(
+		prometheus.GaugeOpts{
+			Name: "app_staging_rejected",
+			Help: "1 when the last startup or reload rejected staging and older prod data is served",
+		},
+		func() float64 {
+			if storage.StagingRejected() {
+				return 1
+			}
+			return 0
+		},
+	)
+
 	// Data I/O metrics
 	dataInCounter = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "app_bytes_in",
@@ -95,19 +97,19 @@ var (
 	// those include cgo, memory and cpu times
 )
 
-// registerPrometheusMiddleware attaches the request counters to the prod listener.
+// registerPrometheusMiddleware attaches the request counters to the shared listener.
 func registerPrometheusMiddleware(app *fiber.App) func(pac *storage.LookupEntry) {
 	// Return a no-op tracker when metrics are disabled so callers do not need branching.
 	if app == nil || GetConfig() == nil || !GetConfig().PrometheusEnabled {
 		return func(pac *storage.LookupEntry) {}
 	}
 
-	// Register the custom collectors once during startup even if we wire the middleware to multiple apps.
+	// Register the custom collectors once during startup.
 	prometheus.MustRegister(responseTimeHistogram)
-	prometheus.MustRegister(responseTimeSummary)
 	prometheus.MustRegister(openSocketCounter)
 	prometheus.MustRegister(httpErrorCounter)
 	prometheus.MustRegister(pacFileCounter)
+	prometheus.MustRegister(stagingRejectedGauge)
 	prometheus.MustRegister(dataInCounter)
 	prometheus.MustRegister(dataOutCounter)
 
@@ -125,7 +127,6 @@ func registerPrometheusMiddleware(app *fiber.App) func(pac *storage.LookupEntry)
 		// Record response time after the handler completes.
 		duration := time.Since(startTime).Seconds()
 		responseTimeHistogram.Observe(duration)
-		responseTimeSummary.Observe(duration)
 
 		// Record response size from the final response body.
 		dataOutCounter.Add(float64(len(c.Response().Body())))
@@ -137,22 +138,24 @@ func registerPrometheusMiddleware(app *fiber.App) func(pac *storage.LookupEntry)
 	})
 
 	// Return a PAC tracker so the route handlers can attribute responses to file names.
+	// A nil entry means no PAC could be served at all (the request answered 500).
 	return func(pac *storage.LookupEntry) {
-		if pac == nil {
-			pacFileCounter.WithLabelValues("default").Inc()
-		} else {
-			pacFileCounter.WithLabelValues(pac.IPMap.Filename).Inc()
+		file := "unavailable"
+		if pac != nil && pac.PAC != nil {
+			file = pac.PAC.Filename
 		}
+		pacFileCounter.WithLabelValues(file).Inc()
 	}
 }
 
-// registerPrometheusEndpoint exposes the scrape endpoint on the admin listener.
-func registerPrometheusEndpoint(app *fiber.App) {
+// registerPrometheusEndpoint exposes the scrape endpoint on the shared listener.
+// The caller passes in the shared source-network ACL middleware that gates the route.
+func registerPrometheusEndpoint(app *fiber.App, aclHandler fiber.Handler) {
 	if app == nil || GetConfig() == nil || !GetConfig().PrometheusEnabled {
 		return
 	}
 
-	// Expose the scrape endpoint on the admin listener only.
+	// Chain the ACL in front of the prometheus handler so only the admin networks can scrape.
 	prom := fiberprometheus.New("pacserver")
-	prom.RegisterAt(app, GetConfig().PrometheusPath)
+	prom.RegisterAt(app, GetConfig().PrometheusPath, aclHandler)
 }

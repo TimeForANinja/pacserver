@@ -1,14 +1,13 @@
 package utils
 
 import (
-	"path/filepath"
+	"path"
 	"strings"
 )
 
-// NormalizePath ensures all path separators are platform-specific.
+// NormalizePath turns a file reference into a clean, slash-separated path so the
+// same name matches on every platform and inside an fs.FS.
 func NormalizePath(p string) string {
 	// replace all windows separators with unix, so all seps should be slashes
-	unixSlashes := strings.ReplaceAll(p, "\\", "/")
-	// Use filepath.Clean to normalize the path separators and resolve redundancies
-	return filepath.Clean(filepath.FromSlash(unixSlashes))
+	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
 }

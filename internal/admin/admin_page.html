@@ -3,6 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="data:,">
 	<title>pacserver admin</title>
 	<style>
 		:root {
@@ -102,7 +103,7 @@
 		<main>
 			<section class="panel">
 				<h1>Lookup debug</h1>
-				<p class="small">Enter an IP and fetch the debug reply from the PAC lookup route.</p>
+				<p class="small">Enter an IPv4 address (10.43.1.7), a network (10.43.0.0/16 or 10.43) or a route path (wpad.dat) and fetch the debug reply for it.</p>
 				<form id="lookupForm">
 					<input id="ipInput" name="ip" type="text" placeholder="192.168.0.1" autocomplete="off" spellcheck="false">
 					<button type="submit">Submit</button>
@@ -156,10 +157,10 @@
 				});
 
 				if (!response.ok) {
-					throw new Error("reload failed with status " + response.status);
+					throw new Error((await response.text()) || ("status " + response.status));
 				}
 
-				reloadStatus.textContent = "Reload request sent successfully.";
+				reloadStatus.textContent = "Reload completed: staging rolled to prod.";
 			} catch (error) {
 				reloadStatus.textContent = "Unable to reload: " + error;
 			} finally {
@@ -184,7 +185,7 @@
 			event.preventDefault();
 			const ip = ipInput.value.trim();
 			if (!ip) {
-				lookupStatus.textContent = "Enter an IP address first.";
+				lookupStatus.textContent = "Enter an IP address, network or route first.";
 				return;
 			}
 			loadDebugReply(ip);

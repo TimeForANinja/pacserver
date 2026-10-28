@@ -3,13 +3,16 @@ package storage
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"text/template"
-
-	"github.com/timeforaninja/pacserver/pkg/IP"
 )
 
 // StorageConfig contains the file-system inputs the storage package needs.
+// StagingDir and ProdDir share one layout; the file paths are slash-separated
+// and relative to either directory.
 type StorageConfig struct {
+	StagingDir     string
+	ProdDir        string
 	IPMapFile      string
 	RouteMapFile   string
 	PACRoot        string
@@ -20,9 +23,9 @@ type StorageConfig struct {
 
 // IPMap is one parsed row from the zone file.
 type IPMap struct {
-	IPNet    IP.Net `json:"IPNet"`
-	Filename string `json:"Filename"`
-	Comment  string `json:"Comment"`
+	IPNet    netip.Prefix `json:"IPNet"`
+	Filename string       `json:"Filename"`
+	Comment  string       `json:"Comment"`
 }
 
 type RouteMap struct {
@@ -64,7 +67,7 @@ func (e *LookupEntry) Stringify() string {
 
 	return fmt.Sprintf(
 		"%s | pac(%s)%s",
-		e.IPMap.IPNet.ToString(),
+		e.IPMap.IPNet.String(),
 		e.IPMap.Filename,
 		comment,
 	)

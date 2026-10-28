@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"path/filepath"
 	"testing"
 )
 
@@ -60,11 +59,8 @@ func TestNormalizePath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := NormalizePath(tt.path)
-			// replace slash with OS-specific separator
-			want := filepath.FromSlash(tt.want)
-			if got != want {
-				t.Errorf("NormalizePath(%q) = %q, want %q", tt.path, got, want)
+			if got := NormalizePath(tt.path); got != tt.want {
+				t.Errorf("NormalizePath(%q) = %q, want %q", tt.path, got, tt.want)
 			}
 		})
 	}

@@ -25,6 +25,8 @@ go.work
 *.log.gz
 dist/
 *.pid
+# prod data written by the server for the demo config
+/demo_prod*/
 
 # Python-Branch
 .venv

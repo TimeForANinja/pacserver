@@ -1,82 +1,26 @@
 package storage
 
 import (
-	"bufio"
-	"encoding/csv"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
+	"io/fs"
+	"net/netip"
+	"strconv"
 
 	"github.com/gofiber/fiber/v2/log"
-	"github.com/timeforaninja/pacserver/pkg/IP"
 	"github.com/timeforaninja/pacserver/pkg/utils"
 )
 
 // ReadIPMaps loads and parses the zone CSV file into structured rows.
-func ReadIPMaps(relPath string) ([]*IPMap, error, int) {
-	absPath, err := filepath.Abs(relPath)
-	if err != nil {
-		log.Errorf("Invalid Filepath for IPMap found: %q: %s", relPath, err.Error())
-		return []*IPMap{}, err, 1
-	}
-
-	file, err := os.Open(absPath)
-	if err != nil {
-		log.Errorf("Unable to open IPMap at %q: %s", absPath, err.Error())
-		return []*IPMap{}, err, 1
-	}
-	defer file.Close()
-
-	return parseIPMapCSV(file)
+func ReadIPMaps(fsys fs.FS, name string) ([]*IPMap, int, error) {
+	maps, problems, err := readCSVFile(fsys, name, parseIPMapLine)
+	return dropDuplicateZones(maps), problems, err
 }
 
-// parseIPMapCSV walks the zone file line by line so one bad row does not stop the rest.
-func parseIPMapCSV(r io.Reader) ([]*IPMap, error, int) {
-	// Scan line by line so one bad row does not block the rest of the file.
-	scanner := bufio.NewScanner(r)
-	mappings := make([]*IPMap, 0)
-	problemCounter := 0
-	lineCount := 0
-
-	for scanner.Scan() {
-		lineCount++
-		mapping, err := parseIPMapLine(scanner.Text())
-		if err != nil {
-			log.Errorf("Failed to parse CSV Line %d: %s", lineCount, err.Error())
-			problemCounter++
-			continue
-		}
-		if mapping != nil {
-			mappings = append(mappings, mapping)
-		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Errorf("Failed to read IPMap CSV: %s", err.Error())
-		return mappings, err, problemCounter + 1
-	}
-
-	return mappings, nil, problemCounter
-}
-
-// parseIPMapLine converts one CSV row into an IPMap entry after filtering comments and blanks.
+// parseIPMapLine converts one CSV row into an IPMap entry; blank and comment lines yield nil.
 func parseIPMapLine(line string) (*IPMap, error) {
-	// Skip comments and blank lines because the CSV is also used as a human-edited file.
-	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
-		return nil, nil
-	}
-
-	// Let the CSV parser handle quoting so filenames and comments can stay readable.
-	fields, err := csv.NewReader(strings.NewReader(line)).Read()
-	if err != nil {
-		return nil, fmt.Errorf("unable to parse line as csv: %w", err)
-	}
-
-	for i, field := range fields {
-		fields[i] = strings.TrimSpace(field)
+	fields, err := splitCSVLine(line)
+	if err != nil || fields == nil {
+		return nil, err
 	}
 
 	if len(fields) < 3 || len(fields) > 4 {
@@ -84,7 +28,7 @@ func parseIPMapLine(line string) (*IPMap, error) {
 	}
 
 	// Convert the textual range into a normalized IP network for later tree construction.
-	ipNet, err := IP.NewIPNetFromStr(fields[0], fields[1])
+	ipNet, err := parseZonePrefix(fields[0], fields[1])
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse IP: %w", err)
 	}
@@ -98,4 +42,41 @@ func parseIPMapLine(line string) (*IPMap, error) {
 	}
 
 	return newMap, nil
+}
+
+// parseZonePrefix builds the masked IPv4 network for a zone row.
+func parseZonePrefix(ipStr, bitsStr string) (netip.Prefix, error) {
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if !addr.Is4() {
+		return netip.Prefix{}, fmt.Errorf("%q is not an IPv4 address", ipStr)
+	}
+	bits, err := strconv.Atoi(bitsStr)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("prefix length %q is not an integer", bitsStr)
+	}
+	// Prefix rejects lengths outside 0-32 and masks the host bits.
+	return addr.Prefix(bits)
+}
+
+// dropDuplicateZones keeps the last definition of every network and warns about the
+// earlier ones. Duplicates are operator mistakes, not broken input, so they are not
+// counted as problems.
+func dropDuplicateZones(maps []*IPMap) []*IPMap {
+	last := make(map[netip.Prefix]*IPMap, len(maps))
+	for _, m := range maps {
+		last[m.IPNet] = m
+	}
+
+	res := make([]*IPMap, 0, len(last))
+	for _, m := range maps {
+		if winner := last[m.IPNet]; winner != m {
+			log.Warnf("Zone %s is defined more than once; using %s, ignoring %s", m.IPNet, winner.Filename, m.Filename)
+			continue
+		}
+		res = append(res, m)
+	}
+	return res
 }

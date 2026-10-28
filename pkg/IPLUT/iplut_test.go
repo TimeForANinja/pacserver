@@ -2,9 +2,8 @@ package IPLUT
 
 import (
 	"fmt"
+	"net/netip"
 	"testing"
-
-	"github.com/timeforaninja/pacserver/pkg/IP"
 )
 
 type testPayload string
@@ -22,12 +21,8 @@ func (v testPayload) Stringify() string {
 	return string(v)
 }
 
-func forceIPNet(ip string, cidr int) IP.Net {
-	ipNet, err := IP.NewIPNetFromMixed(ip, cidr)
-	if err != nil {
-		panic(err)
-	}
-	return ipNet
+func forceIPNet(ip string, cidr int) netip.Prefix {
+	return netip.PrefixFrom(netip.MustParseAddr(ip), cidr).Masked()
 }
 
 func testNode(ip string, cidr int, content string) *Node[testPayload] {
@@ -62,43 +57,31 @@ func TestFind(t *testing.T) {
 	tests := []struct {
 		name string
 		tree *Node[testPayload]
-		ip   *IP.Net
+		ip   netip.Prefix
 		want *Node[testPayload]
 	}{
 		{
 			name: "defaults to root for empty tree",
 			tree: &Node[testPayload]{Net: buildInRootElement.Net, Content: buildInRootElement.Content, Children: []*Node[testPayload]{}},
-			ip: &IP.Net{
-				NetworkAddress: IP.IP{Value: 3232235520},
-				CIDR:           IP.CIDR{Value: 32, Mask: IP.Mask32},
-			},
+			ip:   forceIPNet("192.168.0.0", 32),
 			want: buildInRootElement,
 		},
 		{
 			name: "unknown element defaults to root",
 			tree: demoTree,
-			ip: &IP.Net{
-				NetworkAddress: IP.IP{Value: 0},
-				CIDR:           IP.CIDR{Value: 32, Mask: IP.Mask32},
-			},
+			ip:   forceIPNet("0.0.0.0", 32),
 			want: globalElement,
 		},
 		{
 			name: "most specific node wins",
 			tree: demoTree,
-			ip: &IP.Net{
-				NetworkAddress: IP.IP{Value: 3232235520},
-				CIDR:           IP.CIDR{Value: 32, Mask: IP.Mask32},
-			},
+			ip:   forceIPNet("192.168.0.0", 32),
 			want: child2Element,
 		},
 		{
 			name: "network search works",
 			tree: demoTree,
-			ip: &IP.Net{
-				NetworkAddress: IP.IP{Value: 3232235520},
-				CIDR:           IP.CIDR{Value: 16, Mask: IP.Mask16},
-			},
+			ip:   forceIPNet("192.168.0.0", 16),
 			want: child1Element,
 		},
 	}

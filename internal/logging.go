@@ -55,7 +55,19 @@ func LogUnexpectedError(context string, err error) {
 	log.Errorf("%s: %v\n%s", context, err, debug.Stack())
 }
 
+// closeAccessLog closes the access log file; the next write reopens it.
+func closeAccessLog() {
+	accessLogMu.Lock()
+	defer accessLogMu.Unlock()
+
+	if accessLog != nil {
+		_ = accessLog.Close()
+		accessLog = nil
+	}
+}
+
 // getAccessLogger returns the shared rotating writer for access logs.
+// Callers must hold accessLogMu.
 func getAccessLogger() io.Writer {
 	conf := GetConfig()
 	if conf == nil {

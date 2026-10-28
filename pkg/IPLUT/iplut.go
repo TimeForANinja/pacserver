@@ -2,11 +2,10 @@ package IPLUT
 
 import (
 	"fmt"
+	"net/netip"
 	"reflect"
 	"sort"
 	"strings"
-
-	"github.com/timeforaninja/pacserver/pkg/IP"
 )
 
 // Payload is the behavior IPLUT needs from stored values.
@@ -30,15 +29,21 @@ func isNil[T any](v T) bool {
 	}
 }
 
+// contains reports whether inner lies entirely within outer.
+// Both prefixes are expected to be masked.
+func contains(outer, inner netip.Prefix) bool {
+	return outer.Bits() <= inner.Bits() && outer.Contains(inner.Addr())
+}
+
 // Node stores one IP network and a generic payload.
 type Node[T Payload] struct {
-	Net      IP.Net
+	Net      netip.Prefix
 	Content  T
 	Children []*Node[T]
 }
 
 // NewNode creates a tree node for the given network and payload.
-func NewNode[T Payload](net IP.Net, content T) *Node[T] {
+func NewNode[T Payload](net netip.Prefix, content T) *Node[T] {
 	return &Node[T]{
 		Net:      net,
 		Content:  content,
@@ -58,7 +63,7 @@ func Build[T Payload](root *Node[T], elements []*Node[T]) *Node[T] {
 	}
 
 	// Collapse an artificial zero-CIDR parent when it is the only thing standing between root and data.
-	if len(root.Children) == 1 && root.Children[0] != nil && root.Children[0].Net.GetRawCIDR() == 0 {
+	if len(root.Children) == 1 && root.Children[0] != nil && root.Children[0].Net.Bits() == 0 {
 		root = root.Children[0]
 	}
 
@@ -68,8 +73,8 @@ func Build[T Payload](root *Node[T], elements []*Node[T]) *Node[T] {
 }
 
 // Find walks the tree and returns the most specific matching node plus its ancestry.
-func Find[T Payload](root *Node[T], ip *IP.Net) (*Node[T], []*Node[T]) {
-	if root == nil || ip == nil {
+func Find[T Payload](root *Node[T], ip netip.Prefix) (*Node[T], []*Node[T]) {
+	if root == nil || !ip.IsValid() {
 		return nil, nil
 	}
 
@@ -79,7 +84,7 @@ func Find[T Payload](root *Node[T], ip *IP.Net) (*Node[T], []*Node[T]) {
 			continue
 		}
 
-		if ip.IsSubnetOf(child.Net) {
+		if contains(child.Net, ip) {
 			node, stack := Find(child, ip)
 			stack = append([]*Node[T]{root}, stack...)
 			return node, stack
@@ -153,12 +158,12 @@ func Insert[T Payload](root *Node[T], elem *Node[T]) {
 			continue
 		}
 
-		if elem.Net.IsSubnetOf(child.Net) {
+		if contains(child.Net, elem.Net) {
 			Insert(child, elem)
 			return
 		}
 
-		if child.Net.IsSubnetOf(elem.Net) || elem.Net.IsIdentical(root.Net) {
+		if contains(elem.Net, child.Net) || elem.Net == root.Net {
 			// Promote the old child under the new parent when the new node is broader.
 			newNode.Children = append(newNode.Children, child)
 			if i == len(root.Children)-1 {
@@ -188,7 +193,7 @@ func simplify[T Payload](root *Node[T]) {
 		simplify(child)
 
 		sameContent := !isNil(child.Content) && !isNil(root.Content) && child.Content.IsIdentical(root.Content)
-		sameNet := child.Net.IsIdentical(root.Net)
+		sameNet := child.Net == root.Net
 
 		if !(sameContent && sameNet) {
 			simplifiedChildren = append(simplifiedChildren, child)
@@ -206,10 +211,10 @@ func simplify[T Payload](root *Node[T]) {
 		if left == nil || right == nil {
 			return left != nil
 		}
-		if left.Net.NetworkAddress.Value != right.Net.NetworkAddress.Value {
-			return left.Net.NetworkAddress.Value < right.Net.NetworkAddress.Value
+		if cmp := left.Net.Addr().Compare(right.Net.Addr()); cmp != 0 {
+			return cmp < 0
 		}
-		return left.Net.CIDR.Value < right.Net.CIDR.Value
+		return left.Net.Bits() < right.Net.Bits()
 	})
 
 	root.Children = simplifiedChildren

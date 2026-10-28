@@ -1,18 +1,21 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"sync"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/log"
 	"github.com/gofiber/fiber/v2/middleware/compress"
 	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/timeforaninja/pacserver/pkg/acl"
 )
 
-// LaunchServer starts the prod and admin listeners.
+// LaunchServer starts the single listener that serves PAC lookups, the admin UI, and metrics.
 func LaunchServer() {
 	conf := GetConfig()
 	if conf == nil {
@@ -20,52 +23,56 @@ func LaunchServer() {
 		os.Exit(1)
 	}
 
-	prodApp := newHTTPApp()
-	adminApp := newHTTPApp()
-
-	installMiddlewares(prodApp)
-	installMiddlewares(adminApp)
-
-	registerProdRoutes(prodApp)
-	registerAdminRoutes(adminApp)
-
-	var wg sync.WaitGroup
-	errCh := make(chan error, 2)
-
-	start := func(name string, app *fiber.App, port uint16) {
-		if app == nil || port == 0 {
-			return
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := app.Listen(fmt.Sprintf(":%d", port)); err != nil {
-				errCh <- fmt.Errorf("%s listener failed: %w", name, err)
-			}
-		}()
+	app := newHTTPApp()
+	installMiddlewares(app)
+	// Fiber matches routes in registration order: the request instrumentation must
+	// precede the admin routes so their traffic is counted as well, and the star
+	// catch-all must be registered last or it would shadow the admin routes.
+	trackPac := registerPrometheusMiddleware(app)
+	// Build the source-network ACL once and share it across all protected
+	// routes so they are gated by the same middleware instance.
+	aclHandler, err := acl.Middleware(conf.AdminACLs)
+	if err != nil {
+		LogUnexpectedError("admin ACL configuration is invalid", err)
+		os.Exit(1)
 	}
+	registerAdminRoutes(app, aclHandler)
+	registerPrometheusEndpoint(app, aclHandler)
+	registerCatchAllRoute(app, trackPac)
 
-	start("prod", prodApp, conf.Port)
-	start("admin", adminApp, conf.AdminPort)
-
-	done := make(chan struct{})
+	// Drain in-flight requests on SIGINT/SIGTERM instead of cutting them off.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	shutdownDone := make(chan struct{})
 	go func() {
-		wg.Wait()
-		close(done)
+		defer close(shutdownDone)
+		<-ctx.Done()
+		log.Info("Shutdown requested - draining open connections")
+		if err := app.ShutdownWithTimeout(shutdownTimeout); err != nil {
+			LogUnexpectedError("graceful shutdown failed", err)
+		}
 	}()
 
-	select {
-	case err := <-errCh:
+	err = app.Listen(fmt.Sprintf(":%d", conf.Port))
+	if err != nil {
 		LogUnexpectedError("server listen failed", err)
 		os.Exit(1)
-	case <-done:
-		os.Exit(0)
 	}
+	// Listen returns as soon as the listener closes; wait until the drain has finished.
+	// stop also releases the shutdown goroutine if Listen returned without a signal.
+	stop()
+	<-shutdownDone
+	closeAccessLog()
+	log.Info("Server stopped")
 }
+
+// shutdownTimeout bounds how long a graceful shutdown waits for open requests.
+const shutdownTimeout = 10 * time.Second
 
 // newHTTPApp builds a Fiber app with the shared request limits and error handling.
 func newHTTPApp() *fiber.App {
 	return fiber.New(fiber.Config{
+		// IPv6 is not supported, so only listen on IPv4.
+		Network:           fiber.NetworkTCP4,
 		EnablePrintRoutes: false,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      10 * time.Second,

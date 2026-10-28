@@ -8,8 +8,8 @@ import (
 
 	"github.com/gofiber/fiber/v2/log"
 	"github.com/timeforaninja/pacserver/internal"
+	"github.com/timeforaninja/pacserver/internal/admin"
 	"github.com/timeforaninja/pacserver/internal/storage"
-	"github.com/timeforaninja/pacserver/pkg/admin"
 )
 
 func main() {
@@ -21,62 +21,58 @@ func main() {
 	}()
 
 	// Define command-line flags
-	serveFlag := flag.Bool("serve", false, "Start the PAC server")
-	testFlag := flag.Bool("test", false, "Validate configs and PACs without starting the server")
-	reloadFlag := flag.Bool("reload", false, "Trigger a running server to reload its configuration")
+	serveFlag := flag.Bool("serve", false, "Start the PAC server (rolls staging to prod, falls back to prod if staging is invalid)")
+	testFlag := flag.Bool("test", false, "Validate the staging data without starting the server")
+	testProdFlag := flag.Bool("test-prod", false, "Validate the prod data without starting the server")
+	reloadFlag := flag.Bool("reload", false, "Make the running server validate staging and roll it to prod")
 	flag.Parse()
 
 	// If no flags are provided, show usage
-	if !*serveFlag && !*testFlag && !*reloadFlag {
+	if !*serveFlag && !*testFlag && !*testProdFlag && !*reloadFlag {
 		fmt.Println("Please specify one of the following flags:")
 		flag.PrintDefaults()
 		os.Exit(1)
 	}
 
 	// Load configuration
-	err := internal.LoadConfig("config.yml")
+	err := internal.LoadConfig("config.yaml")
 	if err != nil {
-		log.Errorf("Unable to load config.yml: %v", err)
+		log.Errorf("Unable to load config.yaml: %v", err)
 		os.Exit(1)
 	}
+	conf := internal.GetConfig()
 
-	if *serveFlag {
-		// Logging to file should only be done if we're actually serving
-		// the test / reload command should send to stdout
-		internal.InitEventLogger()
-	}
-
-	if *reloadFlag {
-		err = admin.TriggerAdminReload(internal.GetConfig().AdminPort, internal.GetConfig().AdminSecret)
-		if err != nil {
-			log.Errorf("Unable to trigger reload on the running server: %v", err)
+	switch {
+	case *reloadFlag:
+		// The running server does the validation; this only reports its verdict.
+		if err := admin.TriggerAdminReload(conf.Port, conf.AdminSecret); err != nil {
+			log.Errorf("Reload failed, the server keeps serving the previous data: %v", err)
 			os.Exit(1)
 		}
-		log.Info("Reload request sent successfully")
-		return
-	}
+		log.Info("Reload completed: staging rolled to prod")
 
-	if *testFlag {
-		// test and reload should both ensure that the zones and pacs are valid
-		internal.GetConfig().IgnoreMinors = false
-	}
+	case *testFlag || *testProdFlag:
+		// Tests are strict and report every problem, regardless of ignoreMinors.
+		// They only read the data and never change prod or a running server.
+		conf.IgnoreMinors = false
+		label, dir := "staging", conf.StagingDir
+		if *testProdFlag {
+			label, dir = "prod", conf.ProdDir
+		}
+		if err := storage.Validate(conf.ToStorageConfig(), dir, label); err != nil {
+			log.Errorf("Validation failed: %v", err)
+			os.Exit(1)
+		}
+		log.Infof("The %s data in %s is valid", label, dir)
 
-	// Initialize caches (load PACs and zones)
-	err = storage.InitCaches(internal.GetConfig().ToStorageConfig())
-	if err != nil {
-		log.Errorf("Unable to initialise caches: %v", err)
-		os.Exit(1)
-	}
-
-	// If test flag is provided, we can exit since we already validated when populating the caches
-	if *testFlag {
-		log.Info("Configuration and PACs validated successfully")
-		return
-	}
-
-	// Start the server if serve flag is provided
-	if *serveFlag {
+	case *serveFlag:
+		// Logging to file should only be done if we're actually serving;
+		// the test / reload commands write to stdout.
+		internal.InitEventLogger()
+		if err := storage.Startup(conf.ToStorageConfig()); err != nil {
+			log.Errorf("Unable to load PAC data: %v", err)
+			os.Exit(1)
+		}
 		internal.LaunchServer()
-		return
 	}
 }

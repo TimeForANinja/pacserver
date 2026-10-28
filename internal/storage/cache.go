@@ -2,196 +2,120 @@ package storage
 
 import (
 	"fmt"
+	"io/fs"
+	"net/netip"
+	"path"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/gofiber/fiber/v2/log"
-	"github.com/timeforaninja/pacserver/pkg/IP"
 	"github.com/timeforaninja/pacserver/pkg/IPLUT"
 	"github.com/timeforaninja/pacserver/pkg/utils"
 )
 
-var cache struct {
-	sync.RWMutex
-	// latest parsed tree
-	lookupTree *lookupTreeNode
-	routeLUT   map[string]*LookupEntry
-	// static mappers for special pacs
+// snapshot is one complete, validated set of lookup tables. Snapshots are never
+// modified after loading; a reload swaps in a new one.
+type snapshot struct {
+	tree       *lookupTreeNode
+	routes     map[string]*LookupEntry
 	defaultPAC *LookupEntry
-	// cached lists from the last tree parsing
-	cachedIPMap []*IPMap
-	cachedPACs  map[string]*PACTemplate
 }
 
-// InitCaches loads all file-backed data and populates the in-memory cache.
-func InitCaches(cfg StorageConfig) error {
-	if cfg == (StorageConfig{}) {
-		return fmt.Errorf("storage config must not be empty")
-	}
+// active is the snapshot requests are served from.
+var active atomic.Pointer[snapshot]
 
-	// Build the lookup tree once at startup so request handling stays read-only.
-	problems := UpdateLookupTree(cfg)
-	if problems > 0 && !cfg.IgnoreMinors {
-		return fmt.Errorf("zones or pac files includes errors - exiting")
-	}
-	return nil
-}
+// loadSnapshot reads and compiles every input in fsys. It returns an error when an
+// input cannot be read at all and counts minor problems such as bad lines or
+// references to unknown PACs.
+func loadSnapshot(cfg StorageConfig, fsys fs.FS) (*snapshot, int, error) {
+	problems := 0
 
-// UpdateLookupTree reloads the backing files and rebuilds the lookup tree.
-func UpdateLookupTree(cfg StorageConfig) int {
-	log.Info("Reload - Initialized")
-
-	// Snapshot the current cache so we can keep serving it if reload input is incomplete.
-	cache.RLock()
-	oldIPMaps := append([]*IPMap(nil), cache.cachedIPMap...)
-	oldPACs := utils.MapClone(cache.cachedPACs)
-	oldDefault := cache.defaultPAC
-	oldTree := cache.lookupTree
-	cache.RUnlock()
-
-	problemCounter := 0
-
-	// reload files from disk
-	newIPMaps, err1, probs1 := ReadIPMaps(cfg.IPMapFile)
-	var newRoutes []*RouteMap
-	var routeErr error
-	if strings.TrimSpace(cfg.RouteMapFile) != "" {
-		newRoutes, routeErr, problemCounter = readRoutesForReload(cfg.RouteMapFile, problemCounter)
-	}
-	problemCounter += probs1
-	newPACs, err2, probs2 := ReadPACTemplates(cfg.PACRoot)
-	problemCounter += probs2
-	log.Info("Reload - Loaded Config Files")
-
-	// If both sources fail, reuse the existing cache
-	if err1 != nil && err2 != nil {
-		log.Errorf("Completely failed to load IPMap and PACs - keep serving cached data")
-		return problemCounter
-	}
-	// If only one source fails, reuse the cached data for that source and the new data for the other
-	if err1 != nil {
-		log.Errorf("Completely failed to load IPMap - reusing cached zones")
-		newIPMaps = oldIPMaps
-		problemCounter++
-	}
-	if err2 != nil {
-		log.Errorf("Completely failed to load PACs - reusing cached templates")
-		newPACs = utils.MapToArray(oldPACs)
-		problemCounter++
-	}
-
-	// correlate the ip-maps and pac-templates
-	newPACIndex := utils.MapFromArray(newPACs, func(p *PACTemplate) string { return p.Filename })
-	entries, keepPACs, probs3 := buildLookupEntries(newIPMaps, newPACIndex, oldPACs, cfg.ContactInfo)
-	problemCounter += probs3
-	log.Info("Reload - IP List and PACs merged")
-
-	// load non-standard pacs
-	defaultPAC, probs4 := loadSpecialEntry(cfg.DefaultPACFile, cfg.ContactInfo, oldDefault)
-	problemCounter += probs4
-	log.Info("Reload - Special-PACs build")
-
-	// Rebuild the tree from the freshly parsed zones and templates.
-	newTree := buildLookupTree(entries, defaultPAC, cfg.ContactInfo)
-	newRouteLUT := make(map[string]*LookupEntry)
-	if routeErr == nil {
-		for _, route := range newRoutes {
-			pac := newPACIndex[route.Filename]
-			if pac == nil {
-				problemCounter++
-				continue
-			}
-			entry, err := NewRouteLookupEntry(route.Route, pac, cfg.ContactInfo)
-			if err != nil {
-				problemCounter++
-				continue
-			}
-			newRouteLUT[strings.ToLower(route.Route)] = entry
-		}
-	} else {
-		cache.RLock()
-		newRouteLUT = cache.routeLUT
-		cache.RUnlock()
-	}
-	if newTree == nil {
-		log.Warn("Reload - LUT build failed, keeping previous tree")
-		newTree = oldTree
-	}
-	log.Info("Reload - LUT build")
-
-	// Preserve any templates that still need to be served even if they were not referenced by zones.
-	mergedPACs := utils.MergeMaps(newPACIndex, keepPACs)
-
-	// Swap the new tree into place atomically so readers never see a partially rebuilt cache.
-	cache.Lock()
-	cache.lookupTree = newTree
-	cache.routeLUT = newRouteLUT
-	if defaultPAC != nil {
-		cache.defaultPAC = defaultPAC
-	} else {
-		cache.defaultPAC = oldDefault
-	}
-	cache.cachedIPMap = newIPMaps
-	cache.cachedPACs = mergedPACs
-	cache.Unlock()
-
-	log.Infof("The following IPLUT was loaded:\n%s", IPLUT.Stringify(newTree))
-	return problemCounter
-}
-
-func readRoutesForReload(filename string, problems int) ([]*RouteMap, error, int) {
-	routes, err, routeProblems := ReadRoutes(filename)
-	return routes, err, problems + routeProblems
-}
-
-func FindRoute(route string) *LookupEntry {
-	cache.RLock()
-	defer cache.RUnlock()
-	return cache.routeLUT[strings.ToLower("/"+strings.TrimSpace(strings.Trim(route, "/")))]
-}
-
-// FindInLUT resolves the best matching lookup entry for the given IP.
-func FindInLUT(ipStr string, networkBits int) (*LookupEntry, *IP.Net, []*LookupEntry) {
-	// Read the current tree and fallback entry under lock, then release quickly.
-	cache.RLock()
-	tree := cache.lookupTree
-	defaultPAC := cache.defaultPAC
-	cache.RUnlock()
-
-	// If the tree is unavailable, return the default PAC when possible so the server still answers.
-	if tree == nil {
-		if defaultPAC == nil {
-			return nil, &IP.Net{}, nil
-		}
-		return defaultPAC, &IP.Net{}, []*LookupEntry{defaultPAC}
-	}
-
-	// validate the passed ip network data
-	ipNet, err := IP.NewIPNetFromMixed(ipStr, networkBits)
+	zones, p, err := ReadIPMaps(fsys, cfg.IPMapFile)
+	problems += p
 	if err != nil {
-		if defaultPAC == nil {
-			return nil, &IP.Net{}, nil
-		}
-		return defaultPAC, &IP.Net{}, []*LookupEntry{defaultPAC}
+		return nil, problems, fmt.Errorf("zones file: %w", err)
+	}
+	routes, p, err := ReadRoutes(fsys, cfg.RouteMapFile)
+	problems += p
+	if err != nil {
+		return nil, problems, fmt.Errorf("routes file: %w", err)
+	}
+	pacs, p, err := ReadPACTemplates(fsys, cfg.PACRoot)
+	problems += p
+	if err != nil {
+		return nil, problems, fmt.Errorf("PAC directory: %w", err)
+	}
+	defaultPAC, err := loadDefaultPAC(cfg, fsys)
+	if err != nil {
+		return nil, problems, fmt.Errorf("default PAC: %w", err)
 	}
 
-	// Walk the LUT and return the best matching node stack for debug output.
-	node, stack := IPLUT.Find(tree, &ipNet)
-	if node == nil {
-		if defaultPAC == nil {
-			return nil, &ipNet, nil
-		}
-		return defaultPAC, &ipNet, []*LookupEntry{defaultPAC}
-	}
+	pacIndex := utils.MapFromArray(pacs, func(p *PACTemplate) string { return p.Filename })
+	entries, p := buildLookupEntries(zones, pacIndex, cfg.ContactInfo)
+	problems += p
+	routeLUT, p := buildRouteLUT(routes, pacIndex, cfg.ContactInfo)
+	problems += p
 
-	resultStack := IPLUT.StackContent(stack)
-	return node.Content, &ipNet, resultStack
+	return &snapshot{tree: buildLookupTree(entries, defaultPAC), routes: routeLUT, defaultPAC: defaultPAC}, problems, nil
 }
 
-// DefaultPAC returns the compiled default PAC entry.
-func DefaultPAC() *LookupEntry {
-	// Expose the cached default PAC without making callers know about the lock.
-	cache.RLock()
-	defer cache.RUnlock()
-	return cache.defaultPAC
+// loadDefaultPAC compiles the PAC served when no zone matches.
+func loadDefaultPAC(cfg StorageConfig, fsys fs.FS) (*LookupEntry, error) {
+	pac, err := readPACTemplate(fsys, cfg.DefaultPACFile)
+	if err != nil {
+		return nil, err
+	}
+	// Name it like zones do (relative to pacRoot) when it lives there.
+	if name, ok := strings.CutPrefix(cfg.DefaultPACFile, path.Clean(cfg.PACRoot)+"/"); ok {
+		pac.Filename = name
+	}
+	return NewLookupEntry(&IPMap{IPNet: rootPrefix, Filename: pac.Filename}, pac, cfg.ContactInfo)
+}
+
+// loadAccepted loads the inputs in fsys and applies the acceptance rule: unreadable
+// inputs are always rejected, minor problems only when IgnoreMinors is off.
+func loadAccepted(cfg StorageConfig, fsys fs.FS, label string) (*snapshot, error) {
+	snap, problems, err := loadSnapshot(cfg, fsys)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", label, err)
+	}
+	if problems > 0 && !cfg.IgnoreMinors {
+		return nil, fmt.Errorf("%s has %d problem(s), see the log for details", label, problems)
+	}
+	if problems > 0 {
+		log.Warnf("%s loaded with %d ignored problem(s) (ignoreMinors is set)", label, problems)
+	}
+	return snap, nil
+}
+
+// activate makes snap the snapshot requests are served from.
+func activate(snap *snapshot) {
+	active.Store(snap)
+	log.Infof("The following IPLUT is now active:\n%s", IPLUT.Stringify(snap.tree))
+}
+
+// FindRoute returns the PAC configured for a static route path, or nil.
+func FindRoute(route string) *LookupEntry {
+	snap := active.Load()
+	if snap == nil {
+		return nil
+	}
+	return snap.routes[NormalizeRoute(route)]
+}
+
+// FindInLUT resolves the best matching lookup entry for the given IPv4 network
+// and returns it together with the tree path that led to it. Anything that is
+// not a valid IPv4 network gets the default PAC.
+func FindInLUT(ipNet netip.Prefix) (*LookupEntry, []*LookupEntry) {
+	snap := active.Load()
+	if snap == nil {
+		return nil, nil
+	}
+
+	if ipNet.IsValid() && ipNet.Addr().Is4() {
+		if node, stack := IPLUT.Find(snap.tree, ipNet); node != nil {
+			return node.Content, IPLUT.StackContent(stack)
+		}
+	}
+	return snap.defaultPAC, []*LookupEntry{snap.defaultPAC}
 }

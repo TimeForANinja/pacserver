@@ -1,54 +1,46 @@
 package storage
 
 import (
-	"encoding/csv"
-	"io"
-	"os"
+	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/timeforaninja/pacserver/pkg/utils"
 )
 
 // ReadRoutes loads exact URL-path to PAC mappings from a CSV file.
-func ReadRoutes(filename string) ([]*RouteMap, error, int) {
-	f, err := os.Open(filename)
-	if err != nil {
-		return nil, err, 1
+func ReadRoutes(fsys fs.FS, name string) ([]*RouteMap, int, error) {
+	return readCSVFile(fsys, name, parseRouteLine)
+}
+
+// parseRouteLine converts one CSV row into a RouteMap; blank and comment lines yield nil.
+func parseRouteLine(line string) (*RouteMap, error) {
+	fields, err := splitCSVLine(line)
+	if err != nil || fields == nil {
+		return nil, err
 	}
-	defer f.Close()
-	r := csv.NewReader(f)
-	r.TrimLeadingSpace = true
-	var result []*RouteMap
-	problems := 0
-	for {
-		row, err := r.Read()
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return result, err, problems + 1
-		}
-		if len(row) == 0 || strings.TrimSpace(row[0]) == "" || strings.HasPrefix(strings.TrimSpace(row[0]), "#") || strings.HasPrefix(strings.TrimSpace(row[0]), "//") {
-			continue
-		}
-		if len(row) < 2 || len(row) > 3 {
-			problems++
-			continue
-		}
-		route := "/" + strings.Trim(strings.TrimSpace(row[0]), "/")
-		if route == "/" {
-			problems++
-			continue
-		}
-		m := &RouteMap{Route: route, Filename: utils.NormalizePath(strings.TrimSpace(row[1]))}
-		if len(row) == 3 {
-			m.Comment = strings.TrimSpace(row[2])
-		}
-		if m.Filename == "" {
-			problems++
-			continue
-		}
-		result = append(result, m)
+
+	if len(fields) < 2 || len(fields) > 3 {
+		return nil, fmt.Errorf("invalid number of fields, expected 2-3 but got %d", len(fields))
 	}
-	return result, nil, problems
+
+	route := NormalizeRoute(fields[0])
+	if route == "/" {
+		return nil, fmt.Errorf("route must not be empty or /")
+	}
+	if fields[1] == "" {
+		return nil, fmt.Errorf("PAC file must not be empty")
+	}
+
+	m := &RouteMap{Route: route, Filename: utils.NormalizePath(fields[1])}
+	if len(fields) == 3 {
+		m.Comment = fields[2]
+	}
+	return m, nil
+}
+
+// NormalizeRoute turns a request or configured path into the lookup key used by
+// the route table: one leading slash, no trailing slash, lower case.
+func NormalizeRoute(path string) string {
+	return strings.ToLower("/" + strings.Trim(strings.TrimSpace(path), "/"))
 }

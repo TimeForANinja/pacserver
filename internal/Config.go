@@ -2,32 +2,35 @@ package internal
 
 import (
 	"fmt"
-	"os"
+	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/spf13/viper"
 	"github.com/timeforaninja/pacserver/internal/storage"
+	"github.com/timeforaninja/pacserver/pkg/acl"
 	"github.com/timeforaninja/pacserver/pkg/utils"
 )
 
 type Config struct {
-	IPMapFile         string `mapstructure:"ipMapFile"`
-	RouteMapFile      string `mapstructure:"routeMapFile"`
-	PACRoot           string `mapstructure:"pacRoot"`
-	DefaultPACFile    string `mapstructure:"defaultPACFile"`
-	ContactInfo       string `mapstructure:"contactInfo"`
-	AccessLogFile     string `mapstructure:"accessLogFile"`
-	EventLogFile      string `mapstructure:"eventLogFile"`
-	Port              uint16 `mapstructure:"port"`
-	AdminPort         uint16 `mapstructure:"adminPort"`
-	AdminACLs         string `mapstructure:"adminACLs"`
-	AdminSecret       string `mapstructure:"adminSecret"`
-	PrometheusEnabled bool   `mapstructure:"prometheusEnabled"`
-	PrometheusPath    string `mapstructure:"prometheusPath"`
-	IgnoreMinors      bool   `mapstructure:"ignoreMinors"`
-	Loglevel          string `mapstructure:"loglevel"`
+	StagingDir        string   `mapstructure:"stagingDir"`
+	ProdDir           string   `mapstructure:"prodDir"`
+	IPMapFile         string   `mapstructure:"ipMapFile"`
+	RouteMapFile      string   `mapstructure:"routeMapFile"`
+	PACRoot           string   `mapstructure:"pacRoot"`
+	DefaultPACFile    string   `mapstructure:"defaultPACFile"`
+	ContactInfo       string   `mapstructure:"contactInfo"`
+	AccessLogFile     string   `mapstructure:"accessLogFile"`
+	EventLogFile      string   `mapstructure:"eventLogFile"`
+	Port              uint16   `mapstructure:"port"`
+	AdminACLs         []string `mapstructure:"adminACLs"`
+	AdminSecret       string   `mapstructure:"adminSecret"`
+	PrometheusEnabled bool     `mapstructure:"prometheusEnabled"`
+	PrometheusPath    string   `mapstructure:"prometheusPath"`
+	IgnoreMinors      bool     `mapstructure:"ignoreMinors"`
+	Loglevel          string   `mapstructure:"loglevel"`
 }
 
 var confStorage *Config
@@ -57,15 +60,16 @@ func loadConfigWithViper(filename string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(filename)
 	v.SetConfigType("yaml")
-	v.SetDefault("ipMapFile", "data/zones.csv")
-	v.SetDefault("routeMapFile", "data/routes.csv")
-	v.SetDefault("pacRoot", "data/pacs")
+	v.SetDefault("stagingDir", "data/staging")
+	v.SetDefault("prodDir", "data/prod")
+	v.SetDefault("ipMapFile", "zones.csv")
+	v.SetDefault("routeMapFile", "routes.csv")
+	v.SetDefault("pacRoot", "pacs")
 	v.SetDefault("contactInfo", "Your Help Desk")
 	v.SetDefault("accessLogFile", "access.log")
 	v.SetDefault("eventLogFile", "event.log")
 	v.SetDefault("port", uint16(8080))
-	v.SetDefault("adminPort", uint16(8082))
-	v.SetDefault("adminACLs", "127.0.0.1/32")
+	v.SetDefault("adminACLs", []string{"127.0.0.1/32"})
 	v.SetDefault("adminSecret", "")
 	v.SetDefault("prometheusEnabled", false)
 	v.SetDefault("prometheusPath", "/metrics")
@@ -83,7 +87,11 @@ func loadConfigWithViper(filename string) (*Config, error) {
 
 	// Derive the special PAC file paths from the root unless the config already provided them.
 	if newConf.DefaultPACFile == "" {
-		newConf.DefaultPACFile = filepath.Join(newConf.PACRoot, "default.pac")
+		newConf.DefaultPACFile = path.Join(newConf.PACRoot, "default.pac")
+	}
+	// The data inputs are read through an fs.FS, which wants clean slash-separated paths.
+	for _, p := range []*string{&newConf.IPMapFile, &newConf.RouteMapFile, &newConf.PACRoot, &newConf.DefaultPACFile} {
+		*p = utils.NormalizePath(*p)
 	}
 
 	return newConf, nil
@@ -111,39 +119,51 @@ func validateConfig(conf *Config) error {
 	if conf.Port == 0 {
 		return fmt.Errorf("port must be configured")
 	}
-	if conf.AdminPort == 0 {
-		return fmt.Errorf("admin port must be configured")
-	}
-	if conf.AdminPort == conf.Port {
-		return fmt.Errorf("admin port must be different from the PAC port")
-	}
-	if _, err := parseAdminACLs(conf.AdminACLs); err != nil {
+	if _, err := acl.Parse(conf.AdminACLs); err != nil {
 		return fmt.Errorf("invalid admin ACLs: %w", err)
 	}
 
-	// Validate every file input up front so startup fails fast and predictably.
-	zoneInfo, err := os.Stat(conf.IPMapFile)
-	if err != nil || zoneInfo.IsDir() {
-		return fmt.Errorf("Zone-File does not exist or is not a file: %s", conf.IPMapFile)
+	// The data files themselves are not checked here: a missing or broken staging
+	// must not stop startup, which then falls back to prod.
+	return validateDataDirs(conf)
+}
+
+// validateDataDirs checks the staging/prod layout: two separate directories and
+// input paths that stay inside them.
+func validateDataDirs(conf *Config) error {
+	if strings.TrimSpace(conf.StagingDir) == "" || strings.TrimSpace(conf.ProdDir) == "" {
+		return fmt.Errorf("stagingDir and prodDir must be configured")
 	}
-	routeInfo, err := os.Stat(conf.RouteMapFile)
-	if err != nil || routeInfo.IsDir() {
-		return fmt.Errorf("Route-File does not exist or is not a file: %s", conf.RouteMapFile)
+	staging, err := filepath.Abs(conf.StagingDir)
+	if err != nil {
+		return fmt.Errorf("invalid stagingDir: %w", err)
+	}
+	prod, err := filepath.Abs(conf.ProdDir)
+	if err != nil {
+		return fmt.Errorf("invalid prodDir: %w", err)
+	}
+	if isWithin(staging, prod) || isWithin(prod, staging) {
+		return fmt.Errorf("stagingDir and prodDir must be separate, non-nested directories")
 	}
 
-	// PACRoot must be a directory because the storage package scans it for templates.
-	pacRootInfo, err := os.Stat(conf.PACRoot)
-	if err != nil || !pacRootInfo.IsDir() {
-		return fmt.Errorf("PACRoot directory does not exist or is not a directory: %s", conf.PACRoot)
+	inputs := map[string]string{
+		"ipMapFile":      conf.IPMapFile,
+		"routeMapFile":   conf.RouteMapFile,
+		"pacRoot":        conf.PACRoot,
+		"defaultPACFile": conf.DefaultPACFile,
 	}
-
-	// The default PAC is loaded directly from disk, so it must be an actual file.
-	fileInfo, err := os.Stat(conf.DefaultPACFile)
-	if err != nil || fileInfo.IsDir() {
-		return fmt.Errorf("DefaultPACFile does not exist or is not a file: %s", conf.DefaultPACFile)
+	for name, p := range inputs {
+		if p == "." || !fs.ValidPath(p) {
+			return fmt.Errorf("%s must be a relative path inside the data directory, got %q", name, p)
+		}
 	}
-
 	return nil
+}
+
+// isWithin reports whether child is parent or lies below it.
+func isWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // GetConfig returns the currently loaded configuration.
@@ -158,6 +178,8 @@ func (conf *Config) ToStorageConfig() storage.StorageConfig {
 	}
 
 	return storage.StorageConfig{
+		StagingDir:     conf.StagingDir,
+		ProdDir:        conf.ProdDir,
 		IPMapFile:      conf.IPMapFile,
 		RouteMapFile:   conf.RouteMapFile,
 		PACRoot:        conf.PACRoot,

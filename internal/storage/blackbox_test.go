@@ -1,35 +1,41 @@
 package storage
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/timeforaninja/pacserver/pkg/IP"
 )
 
 func resetTestCache(t *testing.T) {
 	t.Helper()
-
-	cache.Lock()
-	defer cache.Unlock()
-
-	cache.lookupTree = nil
-	cache.defaultPAC = nil
-	cache.cachedIPMap = nil
-	cache.cachedPACs = nil
+	active.Store(nil)
 }
 
-func mustIPNet(t *testing.T, ip string, cidr int) IP.Net {
+func mustIPNet(t *testing.T, ip string, cidr int) netip.Prefix {
 	t.Helper()
 
-	ipNet, err := IP.NewIPNetFromMixed(ip, cidr)
+	ipNet, err := netip.MustParseAddr(ip).Prefix(cidr)
 	if err != nil {
 		t.Fatalf("failed to create IP net %s/%d: %v", ip, cidr, err)
 	}
 	return ipNet
+}
+
+// queryPrefix builds a lookup network and returns the zero Prefix for invalid input,
+// mirroring what the request layer passes for unusable client addresses.
+func queryPrefix(ip string, cidr int) netip.Prefix {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return netip.Prefix{}
+	}
+	prefix, err := addr.Prefix(cidr)
+	if err != nil {
+		return netip.Prefix{}
+	}
+	return prefix
 }
 
 func mustEntry(t *testing.T, ip string, cidr int, filename, content string) *LookupEntry {
@@ -54,7 +60,7 @@ func TestParseIPMapLineBlackbox(t *testing.T) {
 		wantNil     bool
 		wantErr     bool
 		wantFile    string
-		wantCIDR    uint8
+		wantCIDR    int
 		wantComment string
 	}{
 		{
@@ -100,6 +106,22 @@ func TestParseIPMapLineBlackbox(t *testing.T) {
 			line:    "192.168.0.0,invalid,test.pac",
 			wantErr: true,
 		},
+		{
+			name:    "CIDR out of range",
+			line:    "10.0.0.1,-16,test.pac",
+			wantErr: true,
+		},
+		{
+			name:    "IPv6 is rejected",
+			line:    "2001:db8::,32,test.pac",
+			wantErr: true,
+		},
+		{
+			name:     "Host bits are masked",
+			line:     "10.43.0.17,17,test.pac",
+			wantFile: "test.pac",
+			wantCIDR: 17,
+		},
 	}
 
 	for _, tt := range tests {
@@ -126,8 +148,11 @@ func TestParseIPMapLineBlackbox(t *testing.T) {
 			if got.Filename != tt.wantFile {
 				t.Fatalf("parseIPMapLine() filename = %q, want %q", got.Filename, tt.wantFile)
 			}
-			if got.IPNet.GetRawCIDR() != tt.wantCIDR {
-				t.Fatalf("parseIPMapLine() cidr = %d, want %d", got.IPNet.GetRawCIDR(), tt.wantCIDR)
+			if got.IPNet.Bits() != tt.wantCIDR {
+				t.Fatalf("parseIPMapLine() cidr = %d, want %d", got.IPNet.Bits(), tt.wantCIDR)
+			}
+			if got.IPNet != got.IPNet.Masked() {
+				t.Fatalf("parseIPMapLine() network %s is not masked", got.IPNet)
 			}
 			if got.Comment != tt.wantComment {
 				t.Fatalf("parseIPMapLine() comment = %q, want %q", got.Comment, tt.wantComment)
@@ -149,7 +174,7 @@ func TestReadIPMapsBlackbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	maps, err, problems := ReadIPMaps(path)
+	maps, problems, err := ReadIPMaps(os.DirFS(dir), "zones.csv")
 	if err != nil {
 		t.Fatalf("ReadIPMaps returned error: %v", err)
 	}
@@ -176,96 +201,57 @@ func TestBuildLookupEntriesBlackbox(t *testing.T) {
 		Filename: "test2.pac",
 		Content:  "// This is test2.pac by {{ .Contact }}",
 	}
-	oldPAC3 := &PACTemplate{
-		Filename: "test3.pac",
-		Content:  "// This is test3.pac by {{ .Contact }}",
-	}
 
 	ipMap1 := &IPMap{IPNet: mustIPNet(t, "192.168.0.0", 24), Filename: "test1.pac"}
 	ipMap2 := &IPMap{IPNet: mustIPNet(t, "10.0.0.0", 8), Filename: "test2.pac"}
-	ipMap3 := &IPMap{IPNet: mustIPNet(t, "172.16.0.0", 12), Filename: "test3.pac"}
 	ipMap4 := &IPMap{IPNet: mustIPNet(t, "8.8.8.0", 24), Filename: "test4.pac"}
 
 	tests := []struct {
 		name          string
 		newPACs       []*PACTemplate
-		oldPACs       []*PACTemplate
 		newIPMaps     []*IPMap
 		wantElements  int
-		wantKeepPACs  int
 		wantProbCount int
-		wantKeepFile  string
 	}{
 		{
-			name:          "All PACs found in newPACs",
+			name:          "All PACs found",
 			newPACs:       []*PACTemplate{newPAC1, newPAC2},
-			oldPACs:       []*PACTemplate{oldPAC3},
 			newIPMaps:     []*IPMap{ipMap1, ipMap2},
 			wantElements:  2,
-			wantKeepPACs:  0,
 			wantProbCount: 0,
 		},
 		{
-			name:          "Some PACs found in oldPACs",
+			name:          "Some PACs not found",
 			newPACs:       []*PACTemplate{newPAC1},
-			oldPACs:       []*PACTemplate{oldPAC3},
-			newIPMaps:     []*IPMap{ipMap1, ipMap3},
-			wantElements:  2,
-			wantKeepPACs:  1,
-			wantProbCount: 1,
-			wantKeepFile:  "test3.pac",
-		},
-		{
-			name:          "Some PACs not found at all",
-			newPACs:       []*PACTemplate{newPAC1},
-			oldPACs:       []*PACTemplate{},
 			newIPMaps:     []*IPMap{ipMap1, ipMap4},
 			wantElements:  1,
-			wantKeepPACs:  0,
 			wantProbCount: 1,
 		},
 		{
 			name:          "No PACs found",
 			newPACs:       []*PACTemplate{},
-			oldPACs:       []*PACTemplate{},
 			newIPMaps:     []*IPMap{ipMap1, ipMap2},
 			wantElements:  0,
-			wantKeepPACs:  0,
 			wantProbCount: 2,
 		},
 		{
 			name:          "Empty inputs",
 			newPACs:       []*PACTemplate{},
-			oldPACs:       []*PACTemplate{},
 			newIPMaps:     []*IPMap{},
 			wantElements:  0,
-			wantKeepPACs:  0,
 			wantProbCount: 0,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			elements, keepPACs, probCount := buildLookupEntries(
-				tt.newIPMaps,
-				mapFromTemplates(tt.newPACs),
-				mapFromTemplates(tt.oldPACs),
-				"Test Contact",
-			)
+			elements, probCount := buildLookupEntries(tt.newIPMaps, mapFromTemplates(tt.newPACs), "Test Contact")
 
 			if len(elements) != tt.wantElements {
 				t.Fatalf("buildLookupEntries() returned %d elements, want %d", len(elements), tt.wantElements)
 			}
-			if len(keepPACs) != tt.wantKeepPACs {
-				t.Fatalf("buildLookupEntries() returned %d keepPACs, want %d", len(keepPACs), tt.wantKeepPACs)
-			}
 			if probCount != tt.wantProbCount {
 				t.Fatalf("buildLookupEntries() returned problem count %d, want %d", probCount, tt.wantProbCount)
-			}
-			if tt.wantKeepFile != "" {
-				if _, ok := keepPACs[tt.wantKeepFile]; !ok {
-					t.Fatalf("buildLookupEntries() did not keep %q", tt.wantKeepFile)
-				}
 			}
 			for _, entry := range elements {
 				if entry == nil || entry.IPMap == nil || entry.PAC == nil {
@@ -367,17 +353,14 @@ func TestBuildLookupTreeAndFindInLUTBlackbox(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			resetTestCache(t)
 
-			tree := buildLookupTree(tt.entries, nil, "Test Contact")
+			defaultPAC := mustEntry(t, "0.0.0.0", 0, "fallback.pac", "// fallback")
+			tree := buildLookupTree(tt.entries, defaultPAC)
 			if tree == nil {
 				t.Fatal("buildLookupTree returned nil")
 			}
+			active.Store(&snapshot{tree: tree, defaultPAC: defaultPAC})
 
-			cache.Lock()
-			cache.lookupTree = tree
-			cache.defaultPAC = tree.Content
-			cache.Unlock()
-
-			entry, _, stack := FindInLUT(tt.queryIP, tt.queryCIDR)
+			entry, stack := FindInLUT(queryPrefix(tt.queryIP, tt.queryCIDR))
 			if entry == nil {
 				t.Fatal("FindInLUT returned nil entry")
 			}
@@ -423,7 +406,7 @@ func TestBuildLookupTreeBlackboxStructure(t *testing.T) {
 		mustEntry(t, "10.0.0.0", 8, "first", "// first"),
 		mustEntry(t, "192.168.1.0", 24, "second", "// second"),
 		mustEntry(t, "192.168.2.0", 24, "third", "// third"),
-	}, nil, "Test Contact")
+	}, mustEntry(t, "0.0.0.0", 0, "default", "// default"))
 
 	if tree == nil {
 		t.Fatal("buildLookupTree returned nil")
