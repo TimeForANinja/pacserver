@@ -1,7 +1,6 @@
 package internal
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -10,13 +9,12 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/log"
 	"github.com/timeforaninja/pacserver/internal/storage"
-	"github.com/timeforaninja/pacserver/pkg/IPLUT"
 )
 
 // serveLookupRequest answers a PAC request in four steps: extract the request
 // features, choose the lookup key, resolve the PAC and serve it.
 // debug is set for the admin-only lookup: it allows an explicit network in the
-// path and answers with the debug view instead of the plain PAC.
+// path and answers with the JSON debug view instead of the plain PAC.
 func serveLookupRequest(c *fiber.Ctx, trackPac func(pac *storage.LookupEntry), debug bool) error {
 	// 1. Extract all request facts without making a routing decision.
 	features := extractRequestFeatures(c, debug)
@@ -25,8 +23,12 @@ func serveLookupRequest(c *fiber.Ctx, trackPac func(pac *storage.LookupEntry), d
 	// 3. Resolve the PAC for that key.
 	result := resolvePAC(key)
 	log.Debugf("PAC lookup features=%+v key=%+v pac=%q", features, key, result.pacName())
-	// 4. Serve the selected PAC.
-	return servePAC(c, result, trackPac, debug)
+	// 4. Serve the selected PAC, or the debug view of the whole decision.
+	recordAccessLog(c, result)
+	if debug {
+		return serveDebug(c, features, result)
+	}
+	return servePAC(c, result, trackPac)
 }
 
 // requestFeatures holds every request fact the lookup may use.
@@ -110,15 +112,18 @@ func resolvePAC(key lookupKey) lookupResult {
 	return result
 }
 
-// servePAC writes the resolved PAC, or the debug view of the lookup when debug is set.
-func servePAC(c *fiber.Ctx, result lookupResult, trackPac func(pac *storage.LookupEntry), debug bool) error {
+// recordAccessLog stores the settled client IP and the served PAC for the access log.
+func recordAccessLog(c *fiber.Ctx, result lookupResult) {
 	settledIP := ""
 	if result.Key.Net.IsValid() {
 		settledIP = result.Key.Net.Addr().String()
 	}
 	setAccessLogFields(c, settledIP)
 	setAccessLogPAC(c, result.pacName())
+}
 
+// servePAC writes the resolved PAC.
+func servePAC(c *fiber.Ctx, result lookupResult, trackPac func(pac *storage.LookupEntry)) error {
 	// Count the served PAC before formatting the response so metrics match the actual reply.
 	if trackPac != nil {
 		trackPac(result.Entry)
@@ -130,31 +135,107 @@ func servePAC(c *fiber.Ctx, result lookupResult, trackPac func(pac *storage.Look
 		return c.Status(fiber.StatusInternalServerError).SendString("PAC unavailable")
 	}
 
-	if debug {
-		return serveDebug(c, result)
-	}
-
 	c.Set(fiber.HeaderContentType, "application/x-ns-proxy-autoconfig")
 	return c.SendString(result.Entry.Variant)
 }
 
-// serveDebug returns the lookup key, the matched rule, the zone-tree path and the PAC body.
-func serveDebug(c *fiber.Ctx, result lookupResult) error {
-	meta, err := json.MarshalIndent(fiber.Map{
-		"route":        result.Key.Route,
-		"network":      result.Key.Net.String(),
-		"matched_rule": result.Entry.Stringify(),
-	}, "", "\t")
-	if err != nil {
-		return err
+// debugResponse is the JSON answer of the admin lookup. It mirrors the four
+// lookup steps: request features, lookup key, matched rule (plus the zone-tree
+// path that led to it) and the served PAC.
+type debugResponse struct {
+	Request  debugRequest `json:"request"`
+	Key      debugKey     `json:"key"`
+	Match    *debugRule   `json:"match"`
+	TreePath []debugRule  `json:"tree_path"`
+	PAC      string       `json:"pac"`
+	Error    string       `json:"error,omitempty"`
+}
+
+type debugRequest struct {
+	Path        string `json:"path"`
+	SourceIP    string `json:"source_ip"`
+	ForwardedIP string `json:"forwarded_ip"`
+	PathNetwork string `json:"path_network"`
+}
+
+type debugKey struct {
+	Route   string `json:"route"`
+	Network string `json:"network"`
+}
+
+type debugRule struct {
+	Kind    string `json:"kind"` // "route", "zone" or "default"
+	Route   string `json:"route,omitempty"`
+	Network string `json:"network,omitempty"`
+	PAC     string `json:"pac"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// serveDebug answers the admin lookup with the JSON debug view.
+func serveDebug(c *fiber.Ctx, features requestFeatures, result lookupResult) error {
+	resp := newDebugResponse(features, result)
+	if result.Entry == nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(resp)
+	}
+	return c.JSON(resp)
+}
+
+func newDebugResponse(f requestFeatures, result lookupResult) debugResponse {
+	resp := debugResponse{
+		Request: debugRequest{
+			Path:        f.Route,
+			SourceIP:    addrString(f.SourceIP),
+			ForwardedIP: addrString(f.ForwardedIP),
+		},
+		Key:      debugKey{Route: result.Key.Route, Network: prefixString(result.Key.Net)},
+		TreePath: make([]debugRule, 0, len(result.Stack)),
+	}
+	if f.PathIsNet {
+		resp.Request.PathNetwork = prefixString(f.PathNet)
+		if resp.Request.PathNetwork == "" {
+			resp.Request.PathNetwork = "invalid"
+		}
+	}
+	for _, entry := range result.Stack {
+		if entry != nil {
+			resp.TreePath = append(resp.TreePath, newDebugRule(entry))
+		}
 	}
 
-	c.Set(fiber.HeaderContentType, fiber.MIMETextPlainCharsetUTF8)
-	return c.SendString(strings.Join([]string{
-		string(meta),
-		IPLUT.StringifyStack(result.Stack),
-		result.Entry.Variant,
-	}, "\n\n---------------------------------------\n\n"))
+	if result.Entry == nil {
+		resp.Error = "PAC unavailable"
+		return resp
+	}
+	match := newDebugRule(result.Entry)
+	resp.Match = &match
+	resp.PAC = result.Entry.Variant
+	return resp
+}
+
+func newDebugRule(e *storage.LookupEntry) debugRule {
+	rule := debugRule{Kind: e.Kind(), Route: e.Route}
+	if e.PAC != nil {
+		rule.PAC = e.PAC.Filename
+	}
+	if e.Route == "" && e.IPMap != nil {
+		rule.Network = e.IPMap.IPNet.String()
+		rule.Comment = e.IPMap.Comment
+	}
+	return rule
+}
+
+func addrString(a netip.Addr) string {
+	if !a.IsValid() {
+		return ""
+	}
+	return a.String()
+}
+
+func prefixString(p netip.Prefix) string {
+	if !p.IsValid() {
+		return ""
+	}
+	return p.String()
 }
 
 // parsePathNetwork reads an explicit network from a debug path such as /10.43,

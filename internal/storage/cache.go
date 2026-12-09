@@ -69,7 +69,12 @@ func loadDefaultPAC(cfg StorageConfig, fsys fs.FS) (*LookupEntry, error) {
 	if name, ok := strings.CutPrefix(cfg.DefaultPACFile, path.Clean(cfg.PACRoot)+"/"); ok {
 		pac.Filename = name
 	}
-	return NewLookupEntry(&IPMap{IPNet: rootPrefix, Filename: pac.Filename}, pac, cfg.ContactInfo)
+	entry, err := NewLookupEntry(&IPMap{IPNet: rootPrefix, Filename: pac.Filename}, pac, cfg.ContactInfo)
+	if err != nil {
+		return nil, err
+	}
+	entry.IsDefault = true
+	return entry, nil
 }
 
 // loadAccepted loads the inputs in fsys and applies the acceptance rule: unreadable

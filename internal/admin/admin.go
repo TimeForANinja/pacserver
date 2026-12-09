@@ -72,7 +72,7 @@ func RegisterAdminReloadRoute(router fiber.Router, secret string, reload func() 
 
 // RegisterAdminUIRoute registers the protected admin web UI on the given router.
 // The caller mounts the router under /admin so the UI lives at GET /admin.
-func RegisterAdminUIRoute(router fiber.Router, secret string, metricsPath string) {
+func RegisterAdminUIRoute(router fiber.Router, secret string, info PageInfo) {
 	if router == nil {
 		return
 	}
@@ -100,7 +100,7 @@ func RegisterAdminUIRoute(router fiber.Router, secret string, metricsPath string
 
 		// Once the token is present, render the dashboard and let the page reuse that same secret for reload.
 		log.Infof("Admin UI authenticated for %s", c.IP())
-		page, err := renderAdminPage(metricsPath)
+		page, err := renderAdminPage(info)
 		if err != nil {
 			log.Errorf("Failed to render admin page: %v", err)
 			return fiber.NewError(fiber.StatusInternalServerError, "failed to render admin page")

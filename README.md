@@ -58,7 +58,7 @@ Every PAC request goes through four steps:
 1. **Extract features**: socket source IP, the first `X-Forwarded-For` hop, and the request path (plus an explicit network in the path, for admin debug lookups only)
 2. **Choose the lookup key**: the request path as a static route, and the client network (explicit debug network, else `X-Forwarded-For`, else source IP)
 3. **Resolve the PAC**: a matching static route wins; otherwise, or on a route miss, the most specific zone for the client network is used, falling back to the default PAC
-4. **Serve it**: the plain PAC on public routes, or the debug view on the admin lookup
+4. **Serve it**: the plain PAC on public routes, or a JSON debug view on the admin lookup
 
 ## Request Routes
 
@@ -71,7 +71,7 @@ Public routes never return debug output. Use the admin lookup below for that.
 
 ## Admin Routes
 
-- `GET /admin` renders the admin UI or a login prompt
+- `GET /admin` renders the admin UI or a login prompt. The UI shows the lookup debug, a "Validate staging and roll to prod" button (same as `--reload`), a warning while staging is rejected, and a metrics overview with tables
 - `POST /admin/login` stores the admin secret in a cookie
 - `POST /admin/reload` validates staging and rolls it to prod; answers `204` on success or `422` with the rejection reason
 - `GET /pac/*` performs a debug PAC lookup after stripping the `/pac` prefix (used by the admin UI's "Lookup debug" form):
@@ -81,7 +81,19 @@ Public routes never return debug output. Use the admin lookup below for that.
   - `/pac/<route>` such as `/pac/wpad.dat` looks up a static route
   - `/pac/` looks up the caller's own address
 
-  The response shows the lookup key, the matched rule, the zone-tree path, and the rendered PAC body.
+  The response is JSON following the four request steps:
+
+  ```json
+  {
+    "request":   { "path": "/10.43.123.5", "source_ip": "192.0.2.1", "forwarded_ip": "", "path_network": "10.43.123.5/32" },
+    "key":       { "route": "", "network": "10.43.123.5/32" },
+    "match":     { "kind": "zone", "network": "10.43.123.0/24", "pac": "project-1337.pac", "comment": "..." },
+    "tree_path": [ { "kind": "default", "network": "0.0.0.0/0", "pac": "default.pac" }, "...", "<the match>" ],
+    "pac":       "<rendered PAC body>"
+  }
+  ```
+
+  `match.kind` is `route`, `zone`, or `default`; `tree_path` is empty for route hits. If no PAC can be resolved, the status is `500`, `match` is `null`, and `error` explains why.
 - `GET /metrics` exposes Prometheus metrics when `prometheusEnabled` is set
 
 All admin routes live on the same listener as the PAC lookups. Every request on these routes first has its socket source address checked against the networks in `adminACLs` (`X-Forwarded-For` is not considered), and a non-matching source gets a 403. The admin UI, login, and reload endpoints additionally require the configured `adminSecret`, sent as the `X-Admin-Secret` header or the login cookie. Prometheus request metrics observe all traffic on the shared listener, including admin requests.

@@ -6,25 +6,35 @@ import (
 )
 
 func TestRenderAdminPage(t *testing.T) {
-	page, err := renderAdminPage("/metrics")
+	page, err := renderAdminPage(PageInfo{
+		PrometheusPath: "/metrics",
+		StagingDir:     "/srv/pac/<staging>",
+		ProdDir:        "/srv/pac/prod",
+	})
 	if err != nil {
 		t.Fatalf("renderAdminPage returned error: %v", err)
 	}
 
-	if !strings.Contains(page, "Lookup debug") {
-		t.Fatal("admin page is missing the lookup panel title")
+	for _, want := range []string{
+		"Lookup debug",
+		"Roll staging to prod",
+		"Validate staging and roll to prod",
+		"reloadStatus",
+		"stagingBanner",
+		"Metrics",
+		"metricsSummary",
+		"copyPACButton",
+		// The data directories are shown, HTML-escaped.
+		"/srv/pac/&lt;staging&gt;",
+		"/srv/pac/prod",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("admin page is missing %q", want)
+		}
 	}
-	if !strings.Contains(page, "Metrics") {
-		t.Fatal("admin page is missing the metrics panel title")
-	}
-	if !strings.Contains(page, "/metrics") {
-		t.Fatal("admin page does not include the prometheus path")
-	}
-	if !strings.Contains(page, "Reload") {
-		t.Fatal("admin page is missing the reload button")
-	}
-	if !strings.Contains(page, "reloadStatus") {
-		t.Fatal("admin page is missing the reload status area")
+	// The metrics URL is embedded as a JavaScript string.
+	if !strings.Contains(page, `const metricsUrl = "/metrics";`) {
+		t.Fatal("admin page does not embed the prometheus path for the script")
 	}
 }
 

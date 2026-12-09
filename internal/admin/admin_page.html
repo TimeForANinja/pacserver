@@ -14,6 +14,10 @@
 			--text: #172033;
 			--muted: #5e6b85;
 			--accent: #2457d6;
+			--ok-bg: #dcfce7;
+			--ok-text: #166534;
+			--bad-bg: #fee2e2;
+			--bad-text: #991b1b;
 		}
 		body {
 			margin: 0;
@@ -75,6 +79,10 @@
 			color: white;
 			cursor: pointer;
 		}
+		button:disabled {
+			opacity: 0.6;
+			cursor: default;
+		}
 		pre {
 			margin: 0;
 			padding: 12px;
@@ -87,10 +95,144 @@
 			flex: 1;
 			min-height: 0;
 		}
+		code {
+			font-size: 12px;
+			background: #eef2f8;
+			padding: 0 3px;
+			border-radius: 3px;
+			word-break: break-all;
+		}
 		.small {
 			font-size: 12px;
 			color: var(--muted);
 			margin: 0 0 12px 0;
+		}
+		.small.error {
+			color: var(--bad-text);
+		}
+		.small.success {
+			color: var(--ok-text);
+		}
+		.banner {
+			margin: 0 0 12px 0;
+			padding: 8px 10px;
+			border-radius: 4px;
+			font-size: 13px;
+			background: var(--bad-bg);
+			color: var(--bad-text);
+		}
+		.badge {
+			display: inline-block;
+			padding: 1px 6px;
+			border-radius: 3px;
+			font-size: 12px;
+		}
+		.badge.ok {
+			background: var(--ok-bg);
+			color: var(--ok-text);
+		}
+		.badge.bad {
+			background: var(--bad-bg);
+			color: var(--bad-text);
+		}
+		table {
+			width: 100%;
+			border-collapse: collapse;
+			font-size: 13px;
+			margin: 0 0 16px 0;
+		}
+		th, td {
+			text-align: left;
+			padding: 4px 8px;
+			border-bottom: 1px solid var(--border);
+			vertical-align: top;
+			word-break: break-word;
+		}
+		th {
+			color: var(--muted);
+			font-weight: normal;
+		}
+		.num {
+			text-align: right;
+			white-space: nowrap;
+			font-variant-numeric: tabular-nums;
+		}
+		.badge.info {
+			background: #dbe6fd;
+			color: #1e3a8a;
+		}
+		.badge.neutral {
+			background: #eef2f8;
+			color: var(--muted);
+		}
+		.cards {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+			gap: 12px;
+			margin-bottom: 12px;
+		}
+		.card {
+			border: 1px solid var(--border);
+			border-radius: 4px;
+			padding: 12px;
+			margin-bottom: 12px;
+		}
+		.cards .card {
+			margin-bottom: 0;
+		}
+		.card table {
+			margin-bottom: 0;
+		}
+		table.kv th {
+			width: 40%;
+		}
+		tr.match td {
+			font-weight: bold;
+			background: #f0f5ff;
+		}
+		.empty {
+			font-size: 13px;
+			color: var(--muted);
+			margin: 6px 0 0 0;
+		}
+		#lookupResult {
+			display: flex;
+			flex-direction: column;
+			flex: 1;
+			min-height: 0;
+		}
+		#lookupResult[hidden] {
+			display: none;
+		}
+		.section-head {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			gap: 8px;
+			margin-bottom: 8px;
+		}
+		.section-head h3 {
+			margin: 0;
+		}
+		button.secondary {
+			padding: 4px 10px;
+			font-size: 12px;
+			background: var(--panel);
+			color: var(--accent);
+		}
+		#lookupPAC {
+			flex: none;
+			min-height: 120px;
+			max-height: 70vh;
+		}
+		details {
+			margin-top: 4px;
+		}
+		summary {
+			cursor: pointer;
+			color: var(--accent);
+			font-size: 13px;
+			margin-bottom: 8px;
 		}
 		@media (max-width: 900px) {
 			main {
@@ -108,20 +250,65 @@
 					<input id="ipInput" name="ip" type="text" placeholder="192.168.0.1" autocomplete="off" spellcheck="false">
 					<button type="submit">Submit</button>
 				</form>
-				<p id="lookupStatus" class="small"></p>
-				<pre id="lookupOutput">Waiting for input.</pre>
+				<p id="lookupStatus" class="small">Waiting for input.</p>
+				<div id="lookupResult" hidden>
+					<div class="cards">
+						<div class="card">
+							<h3>1. Request</h3>
+							<div id="lookupRequest"></div>
+						</div>
+						<div class="card">
+							<h3>2. Lookup key</h3>
+							<div id="lookupKey"></div>
+						</div>
+					</div>
+					<div class="card">
+						<h3>3. Match</h3>
+						<div id="lookupMatch"></div>
+					</div>
+					<div class="card">
+						<h3>Zone tree path</h3>
+						<div id="lookupTree"></div>
+					</div>
+					<div class="section-head">
+						<h3>4. PAC served</h3>
+						<button id="copyPACButton" class="secondary" type="button">Copy to clipboard</button>
+					</div>
+					<pre id="lookupPAC"></pre>
+					<details>
+						<summary>Raw JSON</summary>
+						<pre id="lookupRaw"></pre>
+					</details>
+				</div>
 			</section>
 			<div class="stack">
 				<section class="panel">
-					<h3>Reload</h3>
-					<p class="small">Trigger a live PAC reload on the server.</p>
-					<button id="reloadButton" type="button">Reload</button>
+					<h3>Roll staging to prod</h3>
+					<p class="small">
+						Validates the staging data in <code>{{.StagingDir}}</code>. Only if it is valid, it is copied
+						to <code>{{.ProdDir}}</code> and served from then on. A rejected staging changes nothing:
+						prod and the served data stay as they are, and the reason is shown below.
+						Same as <code>pacserver --reload</code>.
+					</p>
+					<p id="stagingBanner" class="banner" hidden>
+						The last startup or reload rejected staging, so the server serves older prod data.
+						Fix staging (<code>pacserver --test</code> lists the problems) and roll it to prod again.
+					</p>
+					<div><button id="reloadButton" type="button">Validate staging and roll to prod</button></div>
 					<p id="reloadStatus" class="small"></p>
 				</section>
 				<section class="panel">
 					<h2>Metrics</h2>
-					<p class="small">Refreshing every 5 seconds from {{.PrometheusPath}}.</p>
-					<pre id="metricsOutput">Loading metrics...</pre>
+					<p class="small">Refreshing every 5 seconds from {{.PrometheusPath}}. <span id="metricsStatus"></span></p>
+					<div id="metricsSummary">Loading metrics...</div>
+					<details>
+						<summary>All metrics</summary>
+						<div id="metricsAll"></div>
+					</details>
+					<details>
+						<summary>Raw output</summary>
+						<pre id="metricsRaw"></pre>
+					</details>
 				</section>
 			</div>
 		</main>
@@ -130,25 +317,262 @@
 		const metricsUrl = {{ .PrometheusPath }};
 		const lookupForm = document.getElementById("lookupForm");
 		const ipInput = document.getElementById("ipInput");
-		const lookupOutput = document.getElementById("lookupOutput");
 		const lookupStatus = document.getElementById("lookupStatus");
-		const metricsOutput = document.getElementById("metricsOutput");
+		const lookupResult = document.getElementById("lookupResult");
+		const lookupParts = {
+			request: document.getElementById("lookupRequest"),
+			key: document.getElementById("lookupKey"),
+			match: document.getElementById("lookupMatch"),
+			tree: document.getElementById("lookupTree"),
+			pac: document.getElementById("lookupPAC"),
+			raw: document.getElementById("lookupRaw"),
+		};
+		const metricsStatus = document.getElementById("metricsStatus");
+		const metricsSummary = document.getElementById("metricsSummary");
+		const metricsAll = document.getElementById("metricsAll");
+		const metricsRaw = document.getElementById("metricsRaw");
+		const stagingBanner = document.getElementById("stagingBanner");
 		const reloadButton = document.getElementById("reloadButton");
 		const reloadStatus = document.getElementById("reloadStatus");
+		const reloadLabel = reloadButton.textContent;
+
+		// ---------- Prometheus text format ----------
+
+		function parseLabels(text) {
+			const labels = {};
+			const re = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g;
+			let m;
+			while ((m = re.exec(text)) !== null) {
+				labels[m[1]] = m[2].replace(/\\(.)/g, (_, c) => (c === "n" ? "\n" : c));
+			}
+			return labels;
+		}
+
+		// parseMetrics turns the exposition text into metric families keyed by name.
+		// The _bucket, _sum and _count series of histograms and summaries are attached
+		// to their family with part set to "bucket", "sum" or "count".
+		function parseMetrics(text) {
+			const families = new Map();
+			const family = (name) => {
+				if (!families.has(name)) {
+					families.set(name, { name: name, help: "", type: "untyped", samples: [] });
+				}
+				return families.get(name);
+			};
+
+			for (const raw of text.split("\n")) {
+				const line = raw.trim();
+				if (line === "") {
+					continue;
+				}
+				if (line.startsWith("#")) {
+					const meta = line.match(/^#\s+(HELP|TYPE)\s+(\S+)\s?(.*)$/);
+					if (meta) {
+						family(meta[2])[meta[1] === "HELP" ? "help" : "type"] = meta[3];
+					}
+					continue;
+				}
+
+				const m = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)/);
+				if (!m) {
+					continue;
+				}
+				let base = m[1];
+				let part = "";
+				for (const suffix of ["_bucket", "_sum", "_count"]) {
+					const candidate = m[1].slice(0, -suffix.length);
+					const owner = families.get(candidate);
+					if (m[1].endsWith(suffix) && owner && (owner.type === "histogram" || owner.type === "summary")) {
+						base = candidate;
+						part = suffix.slice(1);
+						break;
+					}
+				}
+				family(base).samples.push({ part: part, labels: parseLabels(m[2] || ""), value: Number(m[3]) });
+			}
+			return families;
+		}
+
+		// total sums all samples of one family part; undefined when the metric is absent.
+		function total(families, name, part = "") {
+			const f = families.get(name);
+			if (!f) {
+				return undefined;
+			}
+			return f.samples.filter((s) => s.part === part).reduce((acc, s) => acc + s.value, 0);
+		}
+
+		// byLabel returns [labelValue, value] pairs for one label, largest first.
+		function byLabel(families, name, label) {
+			const f = families.get(name);
+			if (!f) {
+				return [];
+			}
+			return f.samples
+				.filter((s) => s.part === "")
+				.map((s) => [s.labels[label] ?? "", s.value])
+				.sort((a, b) => b[1] - a[1]);
+		}
+
+		// ---------- formatting ----------
+
+		function fmtNumber(v) {
+			if (v === undefined || Number.isNaN(v)) {
+				return "–";
+			}
+			if (!Number.isFinite(v)) {
+				return v > 0 ? "+Inf" : "-Inf";
+			}
+			return v.toLocaleString("en-US", { maximumFractionDigits: 3 });
+		}
+
+		function fmtBytes(v) {
+			if (v === undefined) {
+				return "–";
+			}
+			const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+			let i = 0;
+			while (v >= 1024 && i < units.length - 1) {
+				v /= 1024;
+				i++;
+			}
+			return v.toLocaleString("en-US", { maximumFractionDigits: i === 0 ? 0 : 1 }) + " " + units[i];
+		}
+
+		function fmtDuration(seconds) {
+			if (seconds === undefined || !Number.isFinite(seconds)) {
+				return "–";
+			}
+			const s = Math.max(0, Math.floor(seconds));
+			const d = Math.floor(s / 86400);
+			const h = Math.floor((s % 86400) / 3600);
+			const m = Math.floor((s % 3600) / 60);
+			if (d > 0) {
+				return d + "d " + h + "h " + m + "m";
+			}
+			if (h > 0) {
+				return h + "h " + m + "m";
+			}
+			return m + "m " + (s % 60) + "s";
+		}
+
+		function fmtMillis(seconds) {
+			if (seconds === undefined || !Number.isFinite(seconds)) {
+				return "–";
+			}
+			return (seconds * 1000).toLocaleString("en-US", { maximumFractionDigits: 3 }) + " ms";
+		}
+
+		// ---------- DOM helpers (textContent only, never innerHTML) ----------
+
+		function el(tag, props, ...children) {
+			const node = document.createElement(tag);
+			Object.assign(node, props || {});
+			node.append(...children);
+			return node;
+		}
+
+		function badge(text, kind) {
+			return el("span", { className: "badge " + kind, textContent: text });
+		}
+
+		// kvTable renders label/value rows without a header.
+		function kvTable(rows) {
+			return el("table", { className: "kv" },
+				el("tbody", {}, ...rows.map(([label, value]) =>
+					el("tr", {}, el("th", { textContent: label }), el("td", {}, value)))));
+		}
+
+		// table renders rows of cells; numeric columns are right-aligned.
+		function table(headers, rows, numericCols = []) {
+			const cls = (i) => (numericCols.includes(i) ? "num" : "");
+			return el("table", {},
+				el("thead", {}, el("tr", {}, ...headers.map((h, i) => el("th", { className: cls(i), textContent: h })))),
+				el("tbody", {}, ...rows.map((row) =>
+					el("tr", {}, ...row.map((cell, i) => el("td", { className: cls(i) }, cell))))));
+		}
+
+		// ---------- metrics rendering ----------
+
+		function renderSummary(families) {
+			const nodes = [];
+			const rejected = total(families, "app_staging_rejected");
+			stagingBanner.hidden = rejected !== 1;
+
+			const requestCount = total(families, "app_http_errors_total");
+			const timeCount = total(families, "app_response_time_hist_seconds", "count");
+			const timeSum = total(families, "app_response_time_hist_seconds", "sum");
+			const started = total(families, "process_start_time_seconds");
+			const rss = total(families, "process_resident_memory_bytes");
+
+			const overview = [
+				["Staging", rejected === undefined ? "–"
+					: rejected === 1 ? badge("rejected – serving older prod data", "bad")
+						: badge("last roll to prod accepted", "ok")],
+				["Uptime", started === undefined ? "–" : fmtDuration(Date.now() / 1000 - started)],
+				["Requests served", fmtNumber(requestCount)],
+				["Avg. response time", timeCount ? fmtMillis(timeSum / timeCount) : "–"],
+				["Traffic in / out", fmtBytes(total(families, "app_bytes_in")) + " / " + fmtBytes(total(families, "app_bytes_out"))],
+				["Goroutines", fmtNumber(total(families, "go_goroutines"))],
+				[rss === undefined ? "Heap in use" : "Memory (RSS)", fmtBytes(rss ?? total(families, "go_memstats_alloc_bytes"))],
+			];
+			nodes.push(el("h3", { textContent: "Overview" }), kvTable(overview));
+
+			const sections = [
+				["Responses by status", "Status", "app_http_errors_total", "status_code"],
+				["PACs served", "PAC file", "app_pac_file", "file"],
+				["TCP sockets on this host", "State", "app_socket_states", "state"],
+			];
+			for (const [title, column, name, label] of sections) {
+				const rows = byLabel(families, name, label);
+				if (rows.length > 0) {
+					nodes.push(el("h3", { textContent: title }),
+						table([column, "Count"], rows.map(([k, v]) => [k, fmtNumber(v)]), [1]));
+				}
+			}
+			metricsSummary.replaceChildren(...nodes);
+		}
+
+		function renderAll(families) {
+			const rows = [];
+			for (const f of [...families.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+				for (const s of f.samples) {
+					if (s.part === "bucket") {
+						continue;
+					}
+					const name = el("span", { title: f.help, textContent: f.name + (s.part ? "_" + s.part : "") });
+					const labels = Object.entries(s.labels).map(([k, v]) => k + "=" + v).join(", ");
+					rows.push([name, labels, fmtNumber(s.value)]);
+				}
+			}
+			metricsAll.replaceChildren(table(["Metric", "Labels", "Value"], rows, [2]));
+		}
 
 		async function loadMetrics() {
 			try {
 				const response = await fetch(metricsUrl, { cache: "no-store" });
-				metricsOutput.textContent = await response.text();
+				if (!response.ok) {
+					throw new Error("HTTP " + response.status + (response.status === 404 ? " (is prometheusEnabled set?)" : ""));
+				}
+				const text = await response.text();
+				const families = parseMetrics(text);
+				renderSummary(families);
+				renderAll(families);
+				metricsRaw.textContent = text;
+				metricsStatus.textContent = "Updated " + new Date().toLocaleTimeString() + ".";
 			} catch (error) {
-				metricsOutput.textContent = "Unable to load metrics: " + error;
+				metricsStatus.textContent = "";
+				metricsSummary.textContent = "Unable to load metrics: " + error.message;
 			}
 		}
 
+		// ---------- actions ----------
+
 		async function triggerReload() {
 			reloadStatus.textContent = "";
+			reloadStatus.className = "small";
 			reloadButton.disabled = true;
-			reloadButton.textContent = "Reloading";
+			reloadButton.textContent = "Validating staging…";
 			try {
 				const response = await fetch("/admin/reload", {
 					method: "POST",
@@ -160,24 +584,111 @@
 					throw new Error((await response.text()) || ("status " + response.status));
 				}
 
-				reloadStatus.textContent = "Reload completed: staging rolled to prod.";
+				reloadStatus.textContent = "Staging was valid, rolled to prod and is now being served.";
+				reloadStatus.className = "small success";
 			} catch (error) {
-				reloadStatus.textContent = "Unable to reload: " + error;
+				reloadStatus.textContent = "Nothing changed, the previous data is still served. " + error.message;
+				reloadStatus.className = "small error";
 			} finally {
 				reloadButton.disabled = false;
-				reloadButton.textContent = "Reload";
+				reloadButton.textContent = reloadLabel;
+				loadMetrics();
 			}
 		}
 
+		// ---------- lookup debug ----------
+
+		const KIND_BADGES = {
+			route: ["static route", "info"],
+			zone: ["zone", "ok"],
+			default: ["default PAC", "neutral"],
+		};
+
+		function kindBadge(kind) {
+			const [text, cls] = KIND_BADGES[kind] || [kind, "neutral"];
+			return badge(text, cls);
+		}
+
+		function orDash(value) {
+			return value ? value : "–";
+		}
+
+		function code(text) {
+			return el("code", { textContent: text });
+		}
+
+		function renderLookup(data) {
+			const req = data.request || {};
+			lookupParts.request.replaceChildren(kvTable([
+				["Path", code(orDash(req.path))],
+				["Source IP", orDash(req.source_ip)],
+				["X-Forwarded-For (first hop)", orDash(req.forwarded_ip)],
+				["Network in path", orDash(req.path_network)],
+			]));
+
+			const key = data.key || {};
+			lookupParts.key.replaceChildren(
+				kvTable([
+					["Route", key.route ? code(key.route) : "– (none)"],
+					["Network", orDash(key.network)],
+				]),
+				el("p", { className: "empty", textContent: "The route is tried first; the network answers route misses." }));
+
+			const match = data.match;
+			if (match) {
+				const rows = [["Kind", kindBadge(match.kind)]];
+				if (match.route) {
+					rows.push(["Route", code(match.route)]);
+				}
+				if (match.network) {
+					rows.push(["Network", match.network]);
+				}
+				rows.push(["PAC file", code(match.pac)]);
+				if (match.comment) {
+					rows.push(["Comment", match.comment]);
+				}
+				lookupParts.match.replaceChildren(kvTable(rows));
+			} else {
+				lookupParts.match.replaceChildren(el("p", { className: "empty", textContent: data.error || "No PAC could be resolved." }));
+			}
+
+			const path = data.tree_path || [];
+			if (path.length === 0) {
+				lookupParts.tree.replaceChildren(el("p", {
+					className: "empty",
+					textContent: match && match.kind === "route" ? "Not used: the path matched a static route." : "Empty.",
+				}));
+			} else {
+				const t = table(["#", "Network", "PAC file", "Kind", "Comment"],
+					path.map((rule, i) => [String(i), rule.network || "", code(rule.pac), kindBadge(rule.kind), rule.comment || ""]));
+				// The last node of the path is the most specific match.
+				t.tBodies[0].lastElementChild.className = "match";
+				lookupParts.tree.replaceChildren(t);
+			}
+
+			lookupParts.pac.textContent = data.pac || "";
+			lookupParts.raw.textContent = JSON.stringify(data, null, 2);
+			lookupResult.hidden = false;
+		}
+
 		async function loadDebugReply(ip) {
-			const target = "/pac/" + ip;
+			const target = "/pac/" + ip.replace(/^\/+/, "");
+			lookupStatus.className = "small";
 			lookupStatus.textContent = "Loading " + target + "...";
 			try {
 				const response = await fetch(target, { cache: "no-store" });
-				lookupOutput.textContent = await response.text();
-				lookupStatus.textContent = "";
+				const isJSON = (response.headers.get("Content-Type") || "").includes("application/json");
+				if (!isJSON) {
+					throw new Error("HTTP " + response.status + ": " + (await response.text()));
+				}
+				const data = await response.json();
+				renderLookup(data);
+				lookupStatus.textContent = response.ok ? "Result for " + target + ":" : "Lookup failed: " + (data.error || "HTTP " + response.status);
+				lookupStatus.className = response.ok ? "small" : "small error";
 			} catch (error) {
-				lookupStatus.textContent = "Unable to load debug reply: " + error;
+				lookupResult.hidden = true;
+				lookupStatus.textContent = "Unable to load debug reply: " + error.message;
+				lookupStatus.className = "small error";
 			}
 		}
 
@@ -189,6 +700,42 @@
 				return;
 			}
 			loadDebugReply(ip);
+		});
+
+		// copyText uses the async clipboard API where available. It only exists in
+		// secure contexts (HTTPS or localhost), so over plain HTTP fall back to
+		// selecting a temporary textarea and the legacy copy command.
+		async function copyText(text) {
+			if (navigator.clipboard && window.isSecureContext) {
+				await navigator.clipboard.writeText(text);
+				return;
+			}
+			const area = el("textarea", { value: text, readOnly: true });
+			area.style.position = "fixed";
+			area.style.opacity = "0";
+			document.body.append(area);
+			area.select();
+			try {
+				if (!document.execCommand("copy")) {
+					throw new Error("copy command was rejected");
+				}
+			} finally {
+				area.remove();
+			}
+		}
+
+		const copyPACButton = document.getElementById("copyPACButton");
+		const copyPACLabel = copyPACButton.textContent;
+		let copyPACTimer;
+		copyPACButton.addEventListener("click", async () => {
+			try {
+				await copyText(lookupParts.pac.textContent);
+				copyPACButton.textContent = "Copied";
+			} catch (error) {
+				copyPACButton.textContent = "Copy failed";
+			}
+			clearTimeout(copyPACTimer);
+			copyPACTimer = setTimeout(() => { copyPACButton.textContent = copyPACLabel; }, 1500);
 		});
 
 		reloadButton.addEventListener("click", triggerReload);

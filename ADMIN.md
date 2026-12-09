@@ -37,7 +37,7 @@ pacs/            # PAC templates; pacs/default.pac is served when no zone matche
 1. `cd` to the server's working directory.
 2. Edit the files in the staging directory.
 3. Run `pacserver --test`. Fix the reported lines (e.g. `zones.csv line 11: ...`) until it passes.
-4. Run `pacserver --reload`. On success the change is live and copied to prod.
+4. Run `pacserver --reload` (or press **Validate staging and roll to prod** in the admin UI). On success the change is live and copied to prod.
 5. Verify the result (see [Checking What a Client Gets](#checking-what-a-client-gets)).
 6. Put the same change into the CI/CD source, or the next deployment overwrites your hotfix.
 
@@ -56,10 +56,10 @@ To roll back a change that is already live, restore the previous version in stag
 
 From a network listed in `adminACLs`:
 
-- Open `http://<host>:<port>/admin` and use **Lookup debug** (log in with `adminSecret`), or
+- Open `http://<host>:<port>/admin` and use **Lookup debug** (log in with `adminSecret`). It shows the request as the server saw it, the lookup key, the matched rule, the zone-tree path, and the PAC. Or
 - `curl http://<host>:<port>/pac/<ip>`. This also works with a network (`/pac/10.43.0.0/16`, `/pac/10.43`) or a route (`/pac/wpad.dat`).
 
-The reply shows the matched rule, the zone-tree path, and the rendered PAC. The public URLs never return debug output.
+`curl` returns the same information as JSON. The public URLs never return debug output.
 
 ## File Format Quick Reference
 
@@ -79,6 +79,6 @@ The reply shows the matched rule, the zone-tree path, and the rendered PAC. The 
 | Server does not start: `neither staging (...) nor prod (...) could be loaded` | Refuses to start | Fix staging until `--test` passes, then start again |
 | Leftover `<prodDir>.tmp` or `<prodDir>.old` | Cleaned up or restored automatically on the next reload/start | Nothing |
 
-Alert on `app_staging_rejected == 1`: the server is up but serves older data than staging holds.
+Alert on `app_staging_rejected == 1`: the server is up but serves older data than staging holds. The admin UI shows a red banner in the same case.
 
 With `ignoreMinors: true`, startup and reload accept staging with minor problems and skip the broken entries, while `--test` still reports them. Keep `ignoreMinors: false` in production.

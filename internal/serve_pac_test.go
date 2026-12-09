@@ -7,7 +7,76 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/timeforaninja/pacserver/internal/storage"
 )
+
+func TestNewDebugResponse(t *testing.T) {
+	defaultPAC := &storage.LookupEntry{
+		IPMap:     &storage.IPMap{IPNet: netip.MustParsePrefix("0.0.0.0/0"), Filename: "default.pac"},
+		PAC:       &storage.PACTemplate{Filename: "default.pac"},
+		IsDefault: true,
+	}
+	zone := &storage.LookupEntry{
+		IPMap:   &storage.IPMap{IPNet: netip.MustParsePrefix("10.43.0.0/16"), Filename: "de.pac", Comment: "Germany"},
+		PAC:     &storage.PACTemplate{Filename: "de.pac"},
+		Variant: "function FindProxyForURL() {}",
+	}
+	route := &storage.LookupEntry{
+		IPMap: &storage.IPMap{Filename: "wpad.dat"},
+		Route: "/wpad.dat",
+		PAC:   &storage.PACTemplate{Filename: "wpad.dat"},
+	}
+
+	t.Run("zone match with tree path", func(t *testing.T) {
+		features := requestFeatures{
+			SourceIP:  netip.MustParseAddr("192.0.2.1"),
+			Route:     "/10.43.1.7",
+			PathNet:   netip.MustParsePrefix("10.43.1.7/32"),
+			PathIsNet: true,
+		}
+		result := lookupResult{
+			Key:   lookupKey{Net: features.PathNet},
+			Entry: zone,
+			Stack: []*storage.LookupEntry{defaultPAC, zone},
+		}
+
+		got := newDebugResponse(features, result)
+		want := debugRequest{Path: "/10.43.1.7", SourceIP: "192.0.2.1", PathNetwork: "10.43.1.7/32"}
+		if got.Request != want {
+			t.Fatalf("request = %+v, want %+v", got.Request, want)
+		}
+		if got.Key != (debugKey{Network: "10.43.1.7/32"}) {
+			t.Fatalf("key = %+v", got.Key)
+		}
+		wantMatch := debugRule{Kind: "zone", Network: "10.43.0.0/16", PAC: "de.pac", Comment: "Germany"}
+		if got.Match == nil || *got.Match != wantMatch {
+			t.Fatalf("match = %+v, want %+v", got.Match, wantMatch)
+		}
+		if len(got.TreePath) != 2 || got.TreePath[0].Kind != "default" || got.TreePath[1] != wantMatch {
+			t.Fatalf("tree path = %+v", got.TreePath)
+		}
+		if got.PAC != zone.Variant || got.Error != "" {
+			t.Fatalf("pac = %q, error = %q", got.PAC, got.Error)
+		}
+	})
+
+	t.Run("route match has no tree path", func(t *testing.T) {
+		got := newDebugResponse(requestFeatures{Route: "/wpad.dat"}, lookupResult{Key: lookupKey{Route: "/wpad.dat"}, Entry: route})
+		if got.Match == nil || *got.Match != (debugRule{Kind: "route", Route: "/wpad.dat", PAC: "wpad.dat"}) {
+			t.Fatalf("match = %+v", got.Match)
+		}
+		if got.TreePath == nil || len(got.TreePath) != 0 {
+			t.Fatalf("tree path = %#v, want an empty list (not null)", got.TreePath)
+		}
+	})
+
+	t.Run("invalid path network and missing PAC", func(t *testing.T) {
+		got := newDebugResponse(requestFeatures{Route: "/10.0.0.0/99", PathIsNet: true}, lookupResult{})
+		if got.Request.PathNetwork != "invalid" || got.Match != nil || got.Error != "PAC unavailable" {
+			t.Fatalf("got %+v", got)
+		}
+	})
+}
 
 func TestChooseLookupKey(t *testing.T) {
 	source := netip.MustParseAddr("198.51.100.7")

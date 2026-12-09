@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,32 +130,57 @@ func TestLookupRoutes(t *testing.T) {
 		if ct := resp.Header.Get(fiber.HeaderContentType); ct != "application/x-ns-proxy-autoconfig" {
 			t.Fatalf("content type = %q, want the PAC type", ct)
 		}
-		if strings.Contains(body, "matched_rule") || !strings.Contains(body, "usa.pac") {
+		if strings.Contains(body, "tree_path") || !strings.Contains(body, "usa.pac") {
 			t.Fatalf("body = %q, want the plain PAC for the forwarded client", body)
 		}
 	})
 
 	t.Run("public static route", func(t *testing.T) {
 		_, body := doRequest(t, app, "/wpad.dat", nil)
-		if !strings.Contains(body, "wpad.dat PAC-File") || strings.Contains(body, "matched_rule") {
+		if !strings.Contains(body, "wpad.dat PAC-File") || strings.Contains(body, "tree_path") {
 			t.Fatalf("body = %q, want the plain wpad.dat PAC", body)
 		}
 	})
 
-	t.Run("admin lookup by network", func(t *testing.T) {
-		resp, body := doRequest(t, app, "/pac/10.43.123.5", nil)
+	decode := func(t *testing.T, path string) debugResponse {
+		t.Helper()
+		resp, body := doRequest(t, app, path, nil)
 		if resp.StatusCode != fiber.StatusOK {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, fiber.StatusOK)
+			t.Fatalf("GET %s status = %d, want %d", path, resp.StatusCode, fiber.StatusOK)
 		}
-		if !strings.Contains(body, "matched_rule") || !strings.Contains(body, "project-1337.pac") {
-			t.Fatalf("body = %q, want the debug view for project-1337.pac", body)
+		if ct := resp.Header.Get(fiber.HeaderContentType); !strings.HasPrefix(ct, fiber.MIMEApplicationJSON) {
+			t.Fatalf("GET %s content type = %q, want JSON", path, ct)
+		}
+		var got debugResponse
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("GET %s body is not JSON: %v: %s", path, err, body)
+		}
+		return got
+	}
+
+	t.Run("admin lookup by network", func(t *testing.T) {
+		got := decode(t, "/pac/10.43.123.5")
+		if got.Key.Network != "10.43.123.5/32" || got.Request.PathNetwork != "10.43.123.5/32" {
+			t.Fatalf("key = %+v, request = %+v, want the network from the path", got.Key, got.Request)
+		}
+		if got.Match == nil || got.Match.Kind != "zone" || got.Match.PAC != "project-1337.pac" || got.Match.Network != "10.43.123.0/24" {
+			t.Fatalf("match = %+v, want the project-1337.pac zone", got.Match)
+		}
+		if n := len(got.TreePath); n < 2 || got.TreePath[n-1] != *got.Match {
+			t.Fatalf("tree path = %+v, want it to end at the match", got.TreePath)
+		}
+		if !strings.Contains(got.PAC, "project-1337.pac PAC-File") {
+			t.Fatalf("pac = %q, want the rendered PAC", got.PAC)
 		}
 	})
 
 	t.Run("admin lookup by route", func(t *testing.T) {
-		_, body := doRequest(t, app, "/pac/wpad.dat", nil)
-		if !strings.Contains(body, "/wpad.dat | pac(wpad.dat)") {
-			t.Fatalf("body = %q, want the debug view for the wpad.dat route", body)
+		got := decode(t, "/pac/wpad.dat")
+		if got.Match == nil || got.Match.Kind != "route" || got.Match.Route != "/wpad.dat" || got.Match.PAC != "wpad.dat" {
+			t.Fatalf("match = %+v, want the wpad.dat route", got.Match)
+		}
+		if len(got.TreePath) != 0 {
+			t.Fatalf("tree path = %+v, want none for a route hit", got.TreePath)
 		}
 	})
 }

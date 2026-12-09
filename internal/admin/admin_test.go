@@ -14,7 +14,7 @@ import (
 func TestRegisterAdminUIRoute(t *testing.T) {
 	t.Run("prompts for secret when missing", func(t *testing.T) {
 		app := fiber.New()
-		RegisterAdminUIRoute(app.Group("/admin"), "secret", "/metrics")
+		RegisterAdminUIRoute(app.Group("/admin"), "secret", PageInfo{PrometheusPath: "/metrics"})
 
 		req := httptest.NewRequest(http.MethodGet, "/admin", nil)
 		resp, err := app.Test(req)
@@ -36,7 +36,7 @@ func TestRegisterAdminUIRoute(t *testing.T) {
 
 	t.Run("serves dashboard after login", func(t *testing.T) {
 		app := fiber.New()
-		RegisterAdminUIRoute(app.Group("/admin"), "secret", "/metrics")
+		RegisterAdminUIRoute(app.Group("/admin"), "secret", PageInfo{PrometheusPath: "/metrics"})
 		RegisterAdminLoginRoute(app.Group("/admin"), "secret")
 
 		loginReq := httptest.NewRequest(http.MethodPost, "/admin/login", nil)

@@ -23,7 +23,11 @@ func registerAdminRoutes(app *fiber.App, aclHandler fiber.Handler) {
 
 	// All admin UI routes live under /admin so the public catch-all stays the PAC lookup.
 	adminGroup := app.Group("/admin", aclHandler)
-	admin.RegisterAdminUIRoute(adminGroup, conf.AdminSecret, conf.PrometheusPath)
+	admin.RegisterAdminUIRoute(adminGroup, conf.AdminSecret, admin.PageInfo{
+		PrometheusPath: conf.PrometheusPath,
+		StagingDir:     conf.StagingDir,
+		ProdDir:        conf.ProdDir,
+	})
 	admin.RegisterAdminLoginRoute(adminGroup, conf.AdminSecret)
 
 	// Admin reload validates staging, rolls it to prod and swaps the LUT without restarting.

@@ -42,10 +42,23 @@ type PACTemplate struct {
 
 // LookupEntry is the paired zone/template record stored in the tree.
 type LookupEntry struct {
-	IPMap   *IPMap
-	Route   string
-	PAC     *PACTemplate
-	Variant string
+	IPMap     *IPMap
+	Route     string
+	PAC       *PACTemplate
+	Variant   string
+	IsDefault bool // the default PAC served when no zone matches
+}
+
+// Kind reports how the entry was configured: "route", "default" or "zone".
+func (e *LookupEntry) Kind() string {
+	switch {
+	case e.Route != "":
+		return "route"
+	case e.IsDefault:
+		return "default"
+	default:
+		return "zone"
+	}
 }
 
 // Stringify renders the lookup entry as a compact human-readable zone description.
