@@ -1,52 +1,118 @@
 package internal
 
 import (
+	"bufio"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/timeforaninja/pacserver/internal/storage"
 )
 
-func TestBuildAccessLogEntry(t *testing.T) {
-	app := fiber.New()
-	var entry accessLogEntry
-	app.Get("/wpad.dat", func(c *fiber.Ctx) error {
-		c.Locals(accessLogLocalSettledIP, "10.0.0.42")
-		c.Locals(accessLogLocalXFF, "203.0.113.10, 198.51.100.7")
-		c.Locals(accessLogLocalPAC, "corp/main.pac")
-		c.Status(http.StatusNoContent)
-		entry = buildAccessLogEntry(c, time.Unix(0, 0))
-		return c.SendStatus(http.StatusNoContent)
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/wpad.dat", nil)
-	resp, err := app.Test(req)
+// readAccessLog returns every JSON line written to the configured access log.
+func readAccessLog(t *testing.T) []map[string]any {
+	t.Helper()
+	f, err := os.Open(GetConfig().AccessLogFile)
 	if err != nil {
-		t.Fatalf("app test failed: %v", err)
+		t.Fatal(err)
 	}
-	_ = resp.Body.Close()
+	defer f.Close()
 
-	if entry.Method != http.MethodGet {
-		t.Fatalf("method = %q, want %q", entry.Method, http.MethodGet)
+	var entries []map[string]any
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var entry map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			t.Fatalf("access log line is not JSON: %v: %s", err, scanner.Text())
+		}
+		entries = append(entries, entry)
 	}
-	if entry.Path != "/wpad.dat" {
-		t.Fatalf("path = %q, want %q", entry.Path, "/wpad.dat")
+	return entries
+}
+
+func TestAccessLogRecordsDecision(t *testing.T) {
+	app := newTestServer(t, "0.0.0.0/32", false)
+	if err := storage.Startup(GetConfig().ToStorageConfig()); err != nil {
+		t.Fatal(err)
 	}
-	if entry.Status != http.StatusNoContent {
-		t.Fatalf("status = %d, want %d", entry.Status, http.StatusNoContent)
+
+	doRequest(t, app, "/", map[string]string{
+		fiber.HeaderXForwardedFor: "172.16.1.9, 10.0.0.1",
+		fiber.HeaderUserAgent:     "test-agent/1.0",
+	})
+	doRequest(t, app, "/WPAD.dat", nil)
+	doRequest(t, app, "/pac/10.43.123.5", nil)
+	// Rejected by the missing admin secret: the logged status must be the one sent.
+	resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/admin/reload", nil))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if entry.SettledIP != "10.0.0.42" {
-		t.Fatalf("settled ip = %q, want %q", entry.SettledIP, "10.0.0.42")
+	if resp.StatusCode != fiber.StatusForbidden {
+		t.Fatalf("POST /admin/reload status = %d, want %d", resp.StatusCode, fiber.StatusForbidden)
 	}
-	if entry.XForwardedFor != "203.0.113.10, 198.51.100.7" {
-		t.Fatalf("xff = %q, want %q", entry.XForwardedFor, "203.0.113.10, 198.51.100.7")
+
+	entries := readAccessLog(t)
+	if len(entries) != 4 {
+		t.Fatalf("access log has %d entries, want 4: %v", len(entries), entries)
 	}
-	if entry.ServedPAC != "corp/main.pac" {
-		t.Fatalf("served pac = %q, want %q", entry.ServedPAC, "corp/main.pac")
-	}
-	if entry.Timestamp == "" {
-		t.Fatal("timestamp must not be empty")
+
+	for _, tc := range []struct {
+		name  string
+		entry map[string]any
+		want  map[string]any
+	}{
+		{
+			name:  "zone lookup by forwarded client",
+			entry: entries[0],
+			want: map[string]any{
+				"method": "GET", "path": "/", "status": 200.0, "src_ip": "0.0.0.0",
+				"xff": "172.16.1.9, 10.0.0.1", "user_agent": "test-agent/1.0",
+				"forwarded_ip": "172.16.1.9", "lookup_network": "172.16.1.9/32",
+				"match_kind": "zone", "match_network": "172.16.1.0/24", "pac": "countries/usa.pac",
+				"lookup_route": nil, "debug": nil,
+			},
+		},
+		{
+			name:  "static route",
+			entry: entries[1],
+			want: map[string]any{
+				"path": "/WPAD.dat", "status": 200.0, "lookup_route": "/wpad.dat", "lookup_network": "0.0.0.0/32",
+				"match_kind": "route", "match_route": "/wpad.dat", "pac": "wpad.dat",
+				"forwarded_ip": nil, "match_network": nil,
+			},
+		},
+		{
+			name:  "admin debug lookup",
+			entry: entries[2],
+			want: map[string]any{
+				"path": "/pac/10.43.123.5", "status": 200.0, "debug": true,
+				"path_network": "10.43.123.5/32", "lookup_network": "10.43.123.5/32",
+				"match_kind": "zone", "match_network": "10.43.123.0/24", "pac": "project-1337.pac",
+			},
+		},
+		{
+			name:  "non-lookup request with error status",
+			entry: entries[3],
+			want: map[string]any{
+				"method": "POST", "path": "/admin/reload", "status": 403.0,
+				"pac": nil, "match_kind": nil, "lookup_network": nil,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for key, want := range tc.want {
+				if got := tc.entry[key]; got != want {
+					t.Errorf("%s = %#v, want %#v (entry %v)", key, got, want, tc.entry)
+				}
+			}
+			for _, key := range []string{"timestamp", "latency_ms", "response_bytes"} {
+				if _, ok := tc.entry[key]; !ok {
+					t.Errorf("%s is missing (entry %v)", key, tc.entry)
+				}
+			}
+		})
 	}
 }

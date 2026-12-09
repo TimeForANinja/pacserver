@@ -11,7 +11,7 @@ All paths come from `config.yaml` in the server's working directory. Run every `
 | Staging data | `stagingDir` | **Edit here.** Written by CI/CD and by you. |
 | Prod data | `prodDir` | Last validated data, written by the server. **Never edit.** |
 | Event log | `eventLogFile` | Reloads, rejections, and load problems with file and line |
-| Access log | `accessLogFile` | One JSON line per request, including the served PAC |
+| Access log | `accessLogFile` | One JSON line per request with the full decision: client IPs, chosen key, matched rule, served PAC (fields in the README) |
 
 Both data directories have the same layout (defaults shown):
 

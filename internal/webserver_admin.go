@@ -38,7 +38,9 @@ func registerAdminRoutes(app *fiber.App, aclHandler fiber.Handler) {
 	// Expose debug PAC lookups below /pac while keeping the generic resolver
 	// unaware of the admin-only prefix.
 	app.Get("/pac/*", aclHandler, func(c *fiber.Ctx) error {
-		originalPath := c.Path()
+		// c.Path() is a zero-copy view of the request buffer that c.Path(lookupPath)
+		// overwrites, so keep a real copy to restore the path afterwards.
+		originalPath := strings.Clone(c.Path())
 		lookupPath := strings.TrimPrefix(originalPath, "/pac")
 		if lookupPath == "" {
 			lookupPath = "/"

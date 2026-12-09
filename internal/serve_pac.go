@@ -24,7 +24,7 @@ func serveLookupRequest(c *fiber.Ctx, trackPac func(pac *storage.LookupEntry), d
 	result := resolvePAC(key)
 	log.Debugf("PAC lookup features=%+v key=%+v pac=%q", features, key, result.pacName())
 	// 4. Serve the selected PAC, or the debug view of the whole decision.
-	recordAccessLog(c, result)
+	recordAccessLog(c, features, result, debug)
 	if debug {
 		return serveDebug(c, features, result)
 	}
@@ -112,14 +112,20 @@ func resolvePAC(key lookupKey) lookupResult {
 	return result
 }
 
-// recordAccessLog stores the settled client IP and the served PAC for the access log.
-func recordAccessLog(c *fiber.Ctx, result lookupResult) {
-	settledIP := ""
-	if result.Key.Net.IsValid() {
-		settledIP = result.Key.Net.Addr().String()
+// recordAccessLog stores the lookup decision for the access log.
+func recordAccessLog(c *fiber.Ctx, f requestFeatures, result lookupResult, debug bool) {
+	lookup := accessLogLookup{
+		ForwardedIP:   addrString(f.ForwardedIP),
+		PathNetwork:   pathNetworkString(f),
+		LookupRoute:   result.Key.Route,
+		LookupNetwork: prefixString(result.Key.Net),
+		Debug:         debug,
 	}
-	setAccessLogFields(c, settledIP)
-	setAccessLogPAC(c, result.pacName())
+	if result.Entry != nil {
+		rule := describeRule(result.Entry)
+		lookup.MatchKind, lookup.MatchRoute, lookup.MatchNetwork, lookup.PAC = rule.Kind, rule.Route, rule.Network, rule.PAC
+	}
+	setAccessLogLookup(c, lookup)
 }
 
 // servePAC writes the resolved PAC.
@@ -186,19 +192,14 @@ func newDebugResponse(f requestFeatures, result lookupResult) debugResponse {
 			Path:        f.Route,
 			SourceIP:    addrString(f.SourceIP),
 			ForwardedIP: addrString(f.ForwardedIP),
+			PathNetwork: pathNetworkString(f),
 		},
 		Key:      debugKey{Route: result.Key.Route, Network: prefixString(result.Key.Net)},
 		TreePath: make([]debugRule, 0, len(result.Stack)),
 	}
-	if f.PathIsNet {
-		resp.Request.PathNetwork = prefixString(f.PathNet)
-		if resp.Request.PathNetwork == "" {
-			resp.Request.PathNetwork = "invalid"
-		}
-	}
 	for _, entry := range result.Stack {
 		if entry != nil {
-			resp.TreePath = append(resp.TreePath, newDebugRule(entry))
+			resp.TreePath = append(resp.TreePath, describeRule(entry))
 		}
 	}
 
@@ -206,13 +207,14 @@ func newDebugResponse(f requestFeatures, result lookupResult) debugResponse {
 		resp.Error = "PAC unavailable"
 		return resp
 	}
-	match := newDebugRule(result.Entry)
+	match := describeRule(result.Entry)
 	resp.Match = &match
 	resp.PAC = result.Entry.Variant
 	return resp
 }
 
-func newDebugRule(e *storage.LookupEntry) debugRule {
+// describeRule summarizes a matched entry for the debug view and the access log.
+func describeRule(e *storage.LookupEntry) debugRule {
 	rule := debugRule{Kind: e.Kind(), Route: e.Route}
 	if e.PAC != nil {
 		rule.PAC = e.PAC.Filename
@@ -222,6 +224,18 @@ func newDebugRule(e *storage.LookupEntry) debugRule {
 		rule.Comment = e.IPMap.Comment
 	}
 	return rule
+}
+
+// pathNetworkString renders the network named in a debug path: empty when the
+// path names none, "invalid" when its prefix length is out of range.
+func pathNetworkString(f requestFeatures) string {
+	if !f.PathIsNet {
+		return ""
+	}
+	if !f.PathNet.IsValid() {
+		return "invalid"
+	}
+	return f.PathNet.String()
 }
 
 func addrString(a netip.Addr) string {

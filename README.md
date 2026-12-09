@@ -176,12 +176,34 @@ function FindProxyForURL(url, host) {
 
 ## Logging And Diagnostics
 
-- Every request is written to the access log as a single JSON line with the request method, path, status, latency, settled IP, raw `X-Forwarded-For`, and served PAC filename.
+- Every request is written to the access log as a single JSON line (see [Access Log](#access-log)).
 - Application logs go to stdout and the event log when serving.
 - Unexpected panics are recovered and logged with a stack trace.
 - Request handler errors and admin reload client failures are logged with contextual stack traces.
 - Load problems name the file relative to the data directory and the line, e.g. `zones.csv line 11: ...`.
 - The `app_staging_rejected` metric is `1` while the server serves older data because staging was rejected; alert on it.
+
+## Access Log
+
+One JSON line per request. Request fields are always present (`host`, `xff`, and `user_agent` only when sent); the lookup fields appear only for PAC lookups and are omitted when empty.
+
+| Field | Meaning |
+| --- | --- |
+| `timestamp`, `method`, `host`, `path` | Request time (UTC) and request line; `path` is the full path, e.g. `/pac/10.43.1.7` |
+| `status`, `latency_ms`, `response_bytes` | Final status (also for errors), handling time, uncompressed response size |
+| `src_ip`, `xff`, `user_agent` | Socket source address, raw `X-Forwarded-For` header, `User-Agent` |
+| `forwarded_ip` | 1. Extracted: first valid IPv4 hop of `X-Forwarded-For` |
+| `path_network` | 1. Extracted: network named in an admin `/pac/` path (`invalid` for a bad prefix length) |
+| `lookup_route`, `lookup_network` | 2. Chosen key: static route tried first, network for the zone lookup |
+| `match_kind`, `match_route`, `match_network` | 3. Matched rule: `route`, `zone`, or `default`, with the route or zone network |
+| `pac` | 4. PAC file served (empty if none could be resolved) |
+| `debug` | `true` for admin `/pac/` lookups |
+
+Example:
+
+```json
+{"timestamp":"2026-12-09T19:13:19.195Z","method":"GET","host":"wpad.example.com","path":"/","status":200,"latency_ms":0.084,"response_bytes":201,"src_ip":"10.0.0.5","xff":"172.16.1.9, 10.0.0.1","user_agent":"Mozilla/5.0 ...","forwarded_ip":"172.16.1.9","lookup_network":"172.16.1.9/32","match_kind":"zone","match_network":"172.16.1.0/24","pac":"countries/usa.pac"}
+```
 
 ## Flow
 

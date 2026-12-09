@@ -121,8 +121,9 @@ func registerPrometheusMiddleware(app *fiber.App) func(pac *storage.LookupEntry)
 		// Start timing as close to the handler invocation as possible.
 		startTime := time.Now()
 
-		// Run the handler chain and observe the result afterwards.
-		err := c.Next()
+		// Run the handler chain and observe the result afterwards. Errors are turned
+		// into their response here so the status below is the one the client gets.
+		finishWithError(c, c.Next())
 
 		// Record response time after the handler completes.
 		duration := time.Since(startTime).Seconds()
@@ -134,7 +135,7 @@ func registerPrometheusMiddleware(app *fiber.App) func(pac *storage.LookupEntry)
 		// Count the final HTTP status for error tracking and dashboards.
 		httpErrorCounter.WithLabelValues(strconv.Itoa(c.Response().StatusCode())).Inc()
 
-		return err
+		return nil
 	})
 
 	// Return a PAC tracker so the route handlers can attribute responses to file names.
