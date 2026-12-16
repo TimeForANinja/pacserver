@@ -18,19 +18,21 @@ Day-to-day operation and hotfixes are covered in [ADMIN.md](ADMIN.md).
 
 ## Runtime Modes
 
-The binary supports four flags:
+The binary supports five flags:
 
 ```bash
 pacserver --serve
 pacserver --test
 pacserver --test-prod
 pacserver --reload
+pacserver --version
 ```
 
 - `--serve` loads the data (see [Staging and Prod](#staging-and-prod)) and starts the single listener that serves PAC lookups, the admin UI, and metrics. On `SIGINT`/`SIGTERM` it stops accepting connections and waits up to 10 seconds for in-flight requests before exiting.
 - `--test` validates the staging data and exits non-zero on any problem. It is strict regardless of `ignoreMinors` and changes nothing on disk.
 - `--test-prod` does the same for the prod data.
 - `--reload` POSTs to `/admin/reload` on the configured `port` using the configured admin secret. The running server validates staging and rolls it to prod; on rejection the command prints the reason and exits non-zero. The caller's source network must be listed in `adminACLs` (the default `127.0.0.1/32` covers local use).
+- `--version` prints the application version and exits.
 
 All commands read `config.yaml` from the current working directory; only `--serve` writes the event log file, the others log to stdout.
 

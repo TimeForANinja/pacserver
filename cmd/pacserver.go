@@ -12,6 +12,8 @@ import (
 	"github.com/timeforaninja/pacserver/internal/storage"
 )
 
+var version = "dev"
+
 func main() {
 	defer func() {
 		if r := recover(); r != nil {
@@ -25,7 +27,13 @@ func main() {
 	testFlag := flag.Bool("test", false, "Validate the staging data without starting the server")
 	testProdFlag := flag.Bool("test-prod", false, "Validate the prod data without starting the server")
 	reloadFlag := flag.Bool("reload", false, "Make the running server validate staging and roll it to prod")
+	versionFlag := flag.Bool("version", false, "Print version information and exit")
 	flag.Parse()
+
+	if *versionFlag {
+		fmt.Printf("pacserver version %s\n", version)
+		return
+	}
 
 	// If no flags are provided, show usage
 	if !*serveFlag && !*testFlag && !*testProdFlag && !*reloadFlag {

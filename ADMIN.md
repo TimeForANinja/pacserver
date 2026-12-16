@@ -29,6 +29,7 @@ pacs/            # PAC templates; pacs/default.pac is served when no zone matche
 | `pacserver --test-prod` | Validates prod the same way. |
 | `pacserver --reload` | The running server validates staging and, only if valid, copies it to prod and serves it. Exit code `1` with the reason if rejected; nothing changes then. |
 | `pacserver --serve` | Starts the server (normally done by the service manager). `SIGTERM` drains open requests for up to 10 seconds. |
+| `pacserver --version` | Prints the application version and exits. |
 
 `--reload` must run on the server host: it calls `127.0.0.1`, which must be in `adminACLs`, and uses `adminSecret` from `config.yaml`.
 
