@@ -218,6 +218,16 @@ The current startup flow is:
 
 The flow diagram in `docs/flow.drawio` shows this flow, the "roll staging to prod" subroutine, reloads while serving, graceful shutdown, and the four-step request handling.
 
+## Installation
+
+Download the latest Linux binary tagged with its release version:
+
+```bash
+VERSION=$(basename $(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/timeforaninja/pacserver/releases/latest))
+curl -fsSL -o "pacserver-linux-amd64-${VERSION}" "https://github.com/timeforaninja/pacserver/releases/latest/download/pacserver-linux-amd64"
+chmod +x "pacserver-linux-amd64-${VERSION}"
+```
+
 ## Building
 
 ```bash
