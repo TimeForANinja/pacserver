@@ -94,6 +94,7 @@ jobs:
           files: |
             build/pacserver-linux-amd64
             build/pacserver-windows-amd64.exe
+            ADMIN.md
         env:
           # GitHub token used for authentication, with write permissions granted under top-level 'permissions'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

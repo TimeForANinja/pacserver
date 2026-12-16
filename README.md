@@ -220,6 +220,8 @@ The flow diagram in `docs/flow.drawio` shows this flow, the "roll staging to pro
 
 ## Installation
 
+Release assets also include `ADMIN.md` for day-to-day operation and hotfixes.
+
 Download the latest Linux binary tagged with its release version:
 
 ```bash
