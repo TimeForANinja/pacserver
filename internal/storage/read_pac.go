@@ -10,6 +10,10 @@ import (
 // ReadPACTemplates loads all PAC templates below root. Template names are
 // slash-separated paths relative to root, matching how zones and routes reference them.
 func ReadPACTemplates(fsys fs.FS, root string) ([]*PACTemplate, int, error) {
+	return readPACTemplates(fsys, root)
+}
+
+func readPACTemplates(fsys fs.FS, root string, excluded ...string) ([]*PACTemplate, int, error) {
 	pacFS, err := fs.Sub(fsys, root)
 	if err != nil {
 		log.Errorf("Invalid PAC directory %q: %v", root, err)
@@ -24,6 +28,12 @@ func ReadPACTemplates(fsys fs.FS, root string) ([]*PACTemplate, int, error) {
 		}
 		if d.IsDir() {
 			return nil
+		}
+		// Map files share the data directory but are not PAC templates.
+		for _, skip := range excluded {
+			if name == skip {
+				return nil
+			}
 		}
 		// Load each template independently so one bad PAC does not stop the rest.
 		template, err := readPACTemplate(pacFS, name)

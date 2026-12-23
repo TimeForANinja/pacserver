@@ -110,8 +110,7 @@ The application expects `config.yaml` in the current working directory.
 | `prodDir`           | string | `data/prod`              | Last validated data, written by the server only; must not be nested with `stagingDir`. `<prodDir>.tmp` and `<prodDir>.old` are used next to it |
 | `ipMapFile`         | string | `zones.csv`              | CSV file mapping IP networks to PAC files               |
 | `routeMapFile`      | string | `routes.csv`             | CSV file mapping request paths to PAC files             |
-| `pacRoot`           | string | `pacs`                   | Directory containing PAC templates                      |
-| `defaultPACFile`    | string | `${pacRoot}/default.pac` | PAC served when no zone matches                         |
+| `defaultPACFile`    | string | `default.pac`            | PAC served when no zone matches                         |
 | `contactInfo`       | string | `Your Help Desk`         | Contact text injected into PAC templates                |
 | `accessLogFile`     | string | `access.log`             | JSON-lines request access log file                      |
 | `eventLogFile`      | string | `event.log`              | Application event log file                              |
@@ -123,7 +122,9 @@ The application expects `config.yaml` in the current working directory.
 | `ignoreMinors`      | bool   | `false`                  | Accept staging on startup/reload despite minor problems (invalid lines, unknown PAC references, broken templates); the affected entries are skipped. Unreadable inputs are always rejected. Keep `false` in production |
 | `loglevel`          | string | `INFO`                   | Event-log level: `DEBUG`, `INFO`, `WARN`, or `ERROR`    |
 
-`ipMapFile`, `routeMapFile`, `pacRoot`, and `defaultPACFile` are relative paths inside `stagingDir` and `prodDir` and must not leave them. The data files are not checked when the config is loaded, so a broken staging can still fall back to prod.
+`ipMapFile`, `routeMapFile`, and `defaultPACFile` are relative paths inside `stagingDir` and `prodDir` and must not leave them.
+PAC references in both CSV files are also relative to those directories; `pacs/` is an optional organizational subdirectory.
+All files in staging are copied to prod. The data files are not checked when the config is loaded, so a broken staging can still fall back to prod.
 
 ## Zones CSV
 
@@ -133,7 +134,7 @@ The zones file is a CSV with no header. Blank lines and lines starting with `//`
 | --- | --- | --- |
 | `0` | ip | IPv4 network address (host bits are masked off) |
 | `1` | int | CIDR prefix length (`0`-`32`) |
-| `2` | file | PAC file path relative to `pacRoot` |
+| `2` | file | PAC file path relative to the data directory |
 | `3` | text | Optional comment |
 
 Example:

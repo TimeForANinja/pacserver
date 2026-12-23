@@ -3,7 +3,6 @@ package internal
 import (
 	"fmt"
 	"io/fs"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,7 +18,6 @@ type Config struct {
 	ProdDir           string   `mapstructure:"prodDir"`
 	IPMapFile         string   `mapstructure:"ipMapFile"`
 	RouteMapFile      string   `mapstructure:"routeMapFile"`
-	PACRoot           string   `mapstructure:"pacRoot"`
 	DefaultPACFile    string   `mapstructure:"defaultPACFile"`
 	ContactInfo       string   `mapstructure:"contactInfo"`
 	AccessLogFile     string   `mapstructure:"accessLogFile"`
@@ -64,7 +62,7 @@ func loadConfigWithViper(filename string) (*Config, error) {
 	v.SetDefault("prodDir", "data/prod")
 	v.SetDefault("ipMapFile", "zones.csv")
 	v.SetDefault("routeMapFile", "routes.csv")
-	v.SetDefault("pacRoot", "pacs")
+	v.SetDefault("defaultPACFile", "default.pac")
 	v.SetDefault("contactInfo", "Your Help Desk")
 	v.SetDefault("accessLogFile", "access.log")
 	v.SetDefault("eventLogFile", "event.log")
@@ -85,12 +83,8 @@ func loadConfigWithViper(filename string) (*Config, error) {
 		return nil, err
 	}
 
-	// Derive the special PAC file paths from the root unless the config already provided them.
-	if newConf.DefaultPACFile == "" {
-		newConf.DefaultPACFile = path.Join(newConf.PACRoot, "default.pac")
-	}
 	// The data inputs are read through an fs.FS, which wants clean slash-separated paths.
-	for _, p := range []*string{&newConf.IPMapFile, &newConf.RouteMapFile, &newConf.PACRoot, &newConf.DefaultPACFile} {
+	for _, p := range []*string{&newConf.IPMapFile, &newConf.RouteMapFile, &newConf.DefaultPACFile} {
 		*p = utils.NormalizePath(*p)
 	}
 
@@ -149,7 +143,6 @@ func validateDataDirs(conf *Config) error {
 	inputs := map[string]string{
 		"ipMapFile":      conf.IPMapFile,
 		"routeMapFile":   conf.RouteMapFile,
-		"pacRoot":        conf.PACRoot,
 		"defaultPACFile": conf.DefaultPACFile,
 	}
 	for name, p := range inputs {
@@ -182,7 +175,6 @@ func (conf *Config) ToStorageConfig() storage.StorageConfig {
 		ProdDir:        conf.ProdDir,
 		IPMapFile:      conf.IPMapFile,
 		RouteMapFile:   conf.RouteMapFile,
-		PACRoot:        conf.PACRoot,
 		DefaultPACFile: conf.DefaultPACFile,
 		ContactInfo:    conf.ContactInfo,
 		IgnoreMinors:   conf.IgnoreMinors,

@@ -90,7 +90,7 @@ func promote(cfg StorageConfig) (*snapshot, error) {
 	if err := os.RemoveAll(tmp); err != nil {
 		return nil, fmt.Errorf("clean %s: %w", tmp, err)
 	}
-	if err := copyInputs(cfg, os.DirFS(cfg.StagingDir), tmp); err != nil {
+	if err := copyInputs(os.DirFS(cfg.StagingDir), tmp); err != nil {
 		_ = os.RemoveAll(tmp)
 		return nil, fmt.Errorf("staging is incomplete: %w", err)
 	}
@@ -108,29 +108,17 @@ func promote(cfg StorageConfig) (*snapshot, error) {
 	return snap, nil
 }
 
-// copyInputs copies the zones file, the routes file, the PAC directory and the
-// default PAC from src into dst, keeping the relative layout.
-func copyInputs(cfg StorageConfig, src fs.FS, dst string) error {
-	files := []string{cfg.IPMapFile, cfg.RouteMapFile, cfg.DefaultPACFile}
-	err := fs.WalkDir(src, cfg.PACRoot, func(name string, d fs.DirEntry, err error) error {
+// copyInputs copies the complete data directory into dst, keeping the relative layout.
+func copyInputs(src fs.FS, dst string) error {
+	return fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() {
-			files = append(files, name)
+		if d.IsDir() {
+			return nil
 		}
-		return nil
+		return copyFile(src, name, filepath.Join(dst, filepath.FromSlash(name)))
 	})
-	if err != nil {
-		return err
-	}
-
-	for _, name := range files {
-		if err := copyFile(src, name, filepath.Join(dst, filepath.FromSlash(name))); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // copyFile copies one file and syncs it, so a crash right after the directory

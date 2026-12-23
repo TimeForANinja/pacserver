@@ -65,7 +65,7 @@ func TestDataDirConfig(t *testing.T) {
 	base := "adminSecret: \"s\"\n"
 
 	t.Run("defaults and normalizes the data layout", func(t *testing.T) {
-		path := writeTempConfig(t, base+"pacRoot: \"./pacs/\"\nipMapFile: 'net\\zones.csv'\n")
+		path := writeTempConfig(t, base+"ipMapFile: 'net\\zones.csv'\n")
 		conf, err := loadConfigWithViper(path)
 		if err != nil {
 			t.Fatal(err)
@@ -73,8 +73,8 @@ func TestDataDirConfig(t *testing.T) {
 		if conf.StagingDir != "data/staging" || conf.ProdDir != "data/prod" {
 			t.Fatalf("dirs = %q, %q, want the data/staging and data/prod defaults", conf.StagingDir, conf.ProdDir)
 		}
-		if conf.PACRoot != "pacs" || conf.DefaultPACFile != "pacs/default.pac" || conf.IPMapFile != "net/zones.csv" {
-			t.Fatalf("inputs = %q, %q, %q, want clean slash paths", conf.PACRoot, conf.DefaultPACFile, conf.IPMapFile)
+		if conf.DefaultPACFile != "default.pac" || conf.IPMapFile != "net/zones.csv" {
+			t.Fatalf("inputs = %q, %q, want clean slash paths", conf.DefaultPACFile, conf.IPMapFile)
 		}
 		if err := validateDataDirs(conf); err != nil {
 			t.Fatalf("validateDataDirs returned error: %v", err)
@@ -87,7 +87,7 @@ func TestDataDirConfig(t *testing.T) {
 		"staging inside prod":     "stagingDir: \"data/prod/staging\"\nprodDir: \"data/prod\"\n",
 		"input escapes the dir":   "ipMapFile: \"../zones.csv\"\n",
 		"absolute input path":     "routeMapFile: \"/etc/routes.csv\"\n",
-		"input is the dir itself": "pacRoot: \".\"\n",
+		"input is the dir itself": "defaultPACFile: \".\"\n",
 		"empty prod directory":    "prodDir: \" \"\n",
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {

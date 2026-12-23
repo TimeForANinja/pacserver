@@ -138,8 +138,8 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 // validData is a complete data directory: a zone, a route and the default PAC.
 func validData(lanPAC string) map[string]string {
 	return map[string]string{
-		"zones.csv":        "192.168.0.0,24,lan.pac\n",
-		"routes.csv":       "wpad.dat, lan.pac\n",
+		"zones.csv":        "192.168.0.0,24,pacs/lan.pac\n",
+		"routes.csv":       "wpad.dat, pacs/lan.pac\n",
 		"pacs/default.pac": "DEFAULT {{ .Contact }}",
 		"pacs/lan.pac":     lanPAC,
 	}
@@ -154,7 +154,6 @@ func newTestStorage(t *testing.T) StorageConfig {
 		ProdDir:        filepath.Join(root, "prod"),
 		IPMapFile:      "zones.csv",
 		RouteMapFile:   "routes.csv",
-		PACRoot:        "pacs",
 		DefaultPACFile: "pacs/default.pac",
 		ContactInfo:    "Help Desk",
 	}
@@ -188,10 +187,10 @@ func TestStartupRollsStagingToProd(t *testing.T) {
 	if got := servedLAN(t); got != "LAN v1 Help Desk" {
 		t.Fatalf("served %q, want the rendered staging PAC", got)
 	}
-	if route := FindRoute("/WPAD.dat/"); route == nil || route.PAC.Filename != "lan.pac" {
+	if route := FindRoute("/WPAD.dat/"); route == nil || route.PAC.Filename != "pacs/lan.pac" {
 		t.Fatalf("FindRoute returned wrong entry: %#v", route)
 	}
-	if entry, _ := FindInLUT(netip.Prefix{}); entry == nil || entry.PAC.Filename != "default.pac" {
+	if entry, _ := FindInLUT(netip.Prefix{}); entry == nil || entry.PAC.Filename != "pacs/default.pac" {
 		t.Fatalf("invalid network must get the default PAC, got %#v", entry)
 	}
 	if got := readProdLAN(t, cfg); got != "LAN v1 {{ .Contact }}" {
@@ -207,6 +206,36 @@ func TestStartupRollsStagingToProd(t *testing.T) {
 	}
 }
 
+func TestNestedMapFilesAndRootPACs(t *testing.T) {
+	cfg := newTestStorage(t)
+	cfg.IPMapFile = "maps/zones.csv"
+	cfg.RouteMapFile = "maps/routes.csv"
+	cfg.DefaultPACFile = "default.pac"
+	writeFiles(t, cfg.StagingDir, map[string]string{
+		"maps/zones.csv":  "192.168.0.0,24,lan.pac\n",
+		"maps/routes.csv": "wpad.dat, sub/wpad.dat\n",
+		"default.pac":     "default",
+		"lan.pac":         "LAN",
+		"sub/wpad.dat":    "WPAD",
+	})
+	if err := Startup(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := servedLAN(t); got != "LAN" {
+		t.Fatalf("served %q, want LAN", got)
+	}
+	if route := FindRoute("/wpad.dat"); route == nil || route.Variant != "WPAD" {
+		t.Fatalf("route = %#v, want WPAD", route)
+	}
+	if err := Validate(cfg, cfg.ProdDir, "prod"); err != nil {
+		t.Fatalf("promoted data invalid: %v", err)
+	}
+	writeFiles(t, cfg.StagingDir, map[string]string{"maps/routes.csv": "wpad.dat, maps/zones.csv\n"})
+	if err := Validate(cfg, cfg.StagingDir, "staging"); err == nil {
+		t.Fatal("map files must not be accepted as PAC templates")
+	}
+}
+
 func TestReloadRejectsBrokenStaging(t *testing.T) {
 	cfg := newTestStorage(t)
 	writeFiles(t, cfg.StagingDir, validData("LAN v1"))
@@ -216,7 +245,7 @@ func TestReloadRejectsBrokenStaging(t *testing.T) {
 
 	// Break staging: a typo in a zone line and a newer lan.pac.
 	writeFiles(t, cfg.StagingDir, map[string]string{
-		"zones.csv":    "192.168.0.0,24x,lan.pac\n",
+		"zones.csv":    "192.168.0.0,24x,pacs/lan.pac\n",
 		"pacs/lan.pac": "LAN v2",
 	})
 	if err := Reload(cfg); err == nil {
@@ -233,7 +262,7 @@ func TestReloadRejectsBrokenStaging(t *testing.T) {
 	}
 
 	// Fixing staging rolls it through.
-	writeFiles(t, cfg.StagingDir, map[string]string{"zones.csv": "192.168.0.0,24,lan.pac\n"})
+	writeFiles(t, cfg.StagingDir, map[string]string{"zones.csv": "192.168.0.0,24,pacs/lan.pac\n"})
 	if err := Reload(cfg); err != nil {
 		t.Fatalf("Reload returned error: %v", err)
 	}

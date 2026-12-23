@@ -15,7 +15,6 @@ type StorageConfig struct {
 	ProdDir        string
 	IPMapFile      string
 	RouteMapFile   string
-	PACRoot        string
 	DefaultPACFile string
 	ContactInfo    string
 	IgnoreMinors   bool

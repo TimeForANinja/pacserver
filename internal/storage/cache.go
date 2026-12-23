@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
-	"path"
-	"strings"
 	"sync/atomic"
 
 	"github.com/gofiber/fiber/v2/log"
@@ -40,7 +38,7 @@ func loadSnapshot(cfg StorageConfig, fsys fs.FS) (*snapshot, int, error) {
 	if err != nil {
 		return nil, problems, fmt.Errorf("routes file: %w", err)
 	}
-	pacs, p, err := ReadPACTemplates(fsys, cfg.PACRoot)
+	pacs, p, err := readPACTemplates(fsys, ".", cfg.IPMapFile, cfg.RouteMapFile)
 	problems += p
 	if err != nil {
 		return nil, problems, fmt.Errorf("PAC directory: %w", err)
@@ -64,10 +62,6 @@ func loadDefaultPAC(cfg StorageConfig, fsys fs.FS) (*LookupEntry, error) {
 	pac, err := readPACTemplate(fsys, cfg.DefaultPACFile)
 	if err != nil {
 		return nil, err
-	}
-	// Name it like zones do (relative to pacRoot) when it lives there.
-	if name, ok := strings.CutPrefix(cfg.DefaultPACFile, path.Clean(cfg.PACRoot)+"/"); ok {
-		pac.Filename = name
 	}
 	entry, err := NewLookupEntry(&IPMap{IPNet: rootPrefix, Filename: pac.Filename}, pac, cfg.ContactInfo)
 	if err != nil {

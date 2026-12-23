@@ -4,7 +4,6 @@ prodDir: "demo_prod"
 # input paths, relative to stagingDir / prodDir
 ipMapFile: "zones.csv"
 routeMapFile: "routes.csv"
-pacRoot: "pacs"
 defaultPACFile: "pacs/default.pac"
 contactInfo: "NOC Germany"
 # the demo zones contain intentional errors; use false in production

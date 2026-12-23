@@ -65,8 +65,8 @@ From a network listed in `adminACLs`:
 ## File Format Quick Reference
 
 - Blank lines and lines starting with `#` or `//` are ignored.
-- `zones.csv`: `10.43.0.0, 16, germany.pac, optional comment`. IPv4 only; the PAC path is relative to `pacs/`. The most specific matching zone wins.
-- `routes.csv`: `wpad.dat, wpad.dat, optional comment`. Paths are case-insensitive; a route wins over the zones for that path.
+- `zones.csv`: `10.43.0.0, 16, pacs/germany.pac, optional comment`. IPv4 only; the PAC path is relative to the staging or prod directory. The most specific matching zone wins.
+- `routes.csv`: `wpad.dat, pacs/wpad.dat, optional comment`. PAC paths are relative to the data directory; request paths are case-insensitive, and a route wins over the zones for that path.
 - A network or route listed twice: the last entry wins and a warning is logged. This does not block a reload.
 - Clients are identified by the first `X-Forwarded-For` hop (separated by `,`, `-` or `;`), otherwise by the source IP.
 

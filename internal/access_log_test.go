@@ -71,7 +71,7 @@ func TestAccessLogRecordsDecision(t *testing.T) {
 				"method": "GET", "path": "/", "status": 200.0, "src_ip": "0.0.0.0",
 				"xff": "172.16.1.9, 10.0.0.1", "user_agent": "test-agent/1.0",
 				"forwarded_ip": "172.16.1.9", "lookup_network": "172.16.1.9/32",
-				"match_kind": "zone", "match_network": "172.16.1.0/24", "pac": "countries/usa.pac",
+				"match_kind": "zone", "match_network": "172.16.1.0/24", "pac": "pacs/countries/usa.pac",
 				"lookup_route": nil, "debug": nil,
 			},
 		},
@@ -80,7 +80,7 @@ func TestAccessLogRecordsDecision(t *testing.T) {
 			entry: entries[1],
 			want: map[string]any{
 				"path": "/WPAD.dat", "status": 200.0, "lookup_route": "/wpad.dat", "lookup_network": "0.0.0.0/32",
-				"match_kind": "route", "match_route": "/wpad.dat", "pac": "wpad.dat",
+				"match_kind": "route", "match_route": "/wpad.dat", "pac": "pacs/wpad.dat",
 				"forwarded_ip": nil, "match_network": nil,
 			},
 		},
@@ -90,7 +90,7 @@ func TestAccessLogRecordsDecision(t *testing.T) {
 			want: map[string]any{
 				"path": "/pac/10.43.123.5", "status": 200.0, "debug": true,
 				"path_network": "10.43.123.5/32", "lookup_network": "10.43.123.5/32",
-				"match_kind": "zone", "match_network": "10.43.123.0/24", "pac": "project-1337.pac",
+				"match_kind": "zone", "match_network": "10.43.123.0/24", "pac": "pacs/project-1337.pac",
 			},
 		},
 		{

@@ -41,6 +41,7 @@ func newTestServer(t *testing.T, adminACL string, prometheusEnabled bool) *fiber
 	configPath := filepath.Join(logDir, "config.yaml")
 	config := fmt.Sprintf(`stagingDir: "../demo_files"
 prodDir: %q
+defaultPACFile: "pacs/default.pac"
 ignoreMinors: true
 port: 18080
 adminACLs:
@@ -163,7 +164,7 @@ func TestLookupRoutes(t *testing.T) {
 		if got.Key.Network != "10.43.123.5/32" || got.Request.PathNetwork != "10.43.123.5/32" {
 			t.Fatalf("key = %+v, request = %+v, want the network from the path", got.Key, got.Request)
 		}
-		if got.Match == nil || got.Match.Kind != "zone" || got.Match.PAC != "project-1337.pac" || got.Match.Network != "10.43.123.0/24" {
+		if got.Match == nil || got.Match.Kind != "zone" || got.Match.PAC != "pacs/project-1337.pac" || got.Match.Network != "10.43.123.0/24" {
 			t.Fatalf("match = %+v, want the project-1337.pac zone", got.Match)
 		}
 		if n := len(got.TreePath); n < 2 || got.TreePath[n-1] != *got.Match {
@@ -176,7 +177,7 @@ func TestLookupRoutes(t *testing.T) {
 
 	t.Run("admin lookup by route", func(t *testing.T) {
 		got := decode(t, "/pac/wpad.dat")
-		if got.Match == nil || got.Match.Kind != "route" || got.Match.Route != "/wpad.dat" || got.Match.PAC != "wpad.dat" {
+		if got.Match == nil || got.Match.Kind != "route" || got.Match.Route != "/wpad.dat" || got.Match.PAC != "pacs/wpad.dat" {
 			t.Fatalf("match = %+v, want the wpad.dat route", got.Match)
 		}
 		if len(got.TreePath) != 0 {
