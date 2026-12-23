@@ -1,2 +1,3 @@
+# path, PAC file, optional comment
 wpad.dat, pacs/wpad.dat, WPAD fallback
 test-user-pac, pacs/other/other1.pac, test-pac for user-group 1

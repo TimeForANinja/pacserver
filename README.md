@@ -128,7 +128,7 @@ All files in staging are copied to prod. The data files are not checked when the
 
 ## Zones CSV
 
-The zones file is a CSV with no header. Blank lines and lines starting with `//` or `#` are ignored. Each line is parsed on its own, so an invalid line is reported and skipped without affecting the others.
+The zones file is a CSV with an optional commented header. Blank lines and lines starting with `//` or `#` are ignored. Each line is parsed on its own, so an invalid line is reported and skipped without affecting the others.
 
 | Column | Type | Description |
 | --- | --- | --- |
@@ -140,6 +140,7 @@ The zones file is a CSV with no header. Blank lines and lines starting with `//`
 Example:
 
 ```csv
+# network address, CIDR prefix length, PAC file, optional comment
 192.168.1.0,24,default.pac
 10.0.0.0,8,internal.pac
 172.16.0.0,16,vpn.pac, VPN clients
@@ -149,9 +150,10 @@ If the same network is listed more than once, the last entry wins and a warning 
 
 ## Routes CSV
 
-The routes file is a headerless CSV using `path, PAC file, optional comment`, with the same blank-line, comment, and per-line error handling as the zones file. Paths may be written with or without surrounding slashes and match case-insensitively. A path listed more than once uses the last entry and logs a warning. For example:
+The routes file is a CSV using `path, PAC file, optional comment`, with an optional commented header and the same blank-line, comment, and per-line error handling as the zones file. Paths may be written with or without surrounding slashes and match case-insensitively. A path listed more than once uses the last entry and logs a warning. For example:
 
 ```csv
+# path, PAC file, optional comment
 # discovery
 wpad.dat, wpad.dat, WPAD discovery route
 team/proxy.pac, other/team.pac
@@ -226,8 +228,8 @@ Release assets also include `ADMIN.md` for day-to-day operation and hotfixes.
 Download the latest Linux binary tagged with its release version:
 
 ```bash
-VERSION=$(basename $(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/timeforaninja/pacserver/releases/latest))
-curl -fsSL -o "pacserver-linux-amd64-${VERSION}" "https://github.com/timeforaninja/pacserver/releases/latest/download/pacserver-linux-amd64"
+VERSION=$(basename "$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/timeforaninja/pacserver/releases/latest)")
+curl -fsSL -o "pacserver-linux-amd64-${VERSION}" "https://github.com/timeforaninja/pacserver/releases/download/${VERSION}/pacserver-linux-amd64"
 chmod +x "pacserver-linux-amd64-${VERSION}"
 ```
 
