@@ -113,6 +113,20 @@ func TestSingleListenerACLWiring(t *testing.T) {
 			t.Fatal("GET / must not be blocked by the admin ACL")
 		}
 	})
+
+	t.Run("allowed metrics expose application collectors", func(t *testing.T) {
+		metricsApp := newHTTPApp()
+		registerPrometheusEndpoint(metricsApp, func(c *fiber.Ctx) error { return c.Next() })
+		resp, body := doRequest(t, metricsApp, "/metrics", nil)
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("GET /metrics status = %d, want %d", resp.StatusCode, fiber.StatusOK)
+		}
+		for _, metric := range []string{"app_staging_rejected", "app_response_time_hist_seconds", "go_goroutines"} {
+			if !strings.Contains(body, metric) {
+				t.Errorf("GET /metrics missing %s", metric)
+			}
+		}
+	})
 }
 
 // TestLookupRoutes verifies that explicit networks and debug output are only

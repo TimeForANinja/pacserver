@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ansrivas/fiberprometheus/v2"
 	"github.com/cakturk/go-netstat/netstat"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/timeforaninja/pacserver/internal/storage"
 	myPrometheus "github.com/timeforaninja/pacserver/pkg/prometheus"
 )
@@ -93,8 +94,7 @@ var (
 		Help: "Total bytes sent",
 	})
 
-	// various other metrics are already tracked by fiberprometheus by default
-	// those include cgo, memory and cpu times
+	// Go runtime and process metrics are registered by Prometheus by default.
 )
 
 // registerPrometheusMiddleware attaches the request counters to the shared listener.
@@ -157,6 +157,5 @@ func registerPrometheusEndpoint(app *fiber.App, aclHandler fiber.Handler) {
 	}
 
 	// Chain the ACL in front of the prometheus handler so only the admin networks can scrape.
-	prom := fiberprometheus.New("pacserver")
-	prom.RegisterAt(app, GetConfig().PrometheusPath, aclHandler)
+	app.Get(GetConfig().PrometheusPath, aclHandler, adaptor.HTTPHandler(promhttp.Handler()))
 }
